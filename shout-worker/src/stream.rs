@@ -159,8 +159,7 @@ impl Animation {
         // separately and then copied in behind it.
         let mut out = String::with_capacity(self.up.len() + sgr::emit_capacity(&self.cells));
         out.push_str(&self.up);
-        let frame = self.frame;
-        sgr::emit_with(&self.cells, |c| self.shader.shade(c, frame), &mut out);
+        sgr::emit_with(&self.cells, |c| self.shader.shade(c, self.frame), &mut out);
         self.frame += 1;
         self.next_due_ms += self.tick_ms;
         if self.next_due_ms <= now_ms {
