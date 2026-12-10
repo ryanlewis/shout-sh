@@ -103,7 +103,8 @@ fn apply_sgr(params: &str, cur: &mut Option<Rgb>) {
                 // Extended colour: fg (38), bg (48) or underline (58), as
                 // `;2;R;G;B` (truecolor) or `;5;N` (256-colour). Cells carry
                 // only the fg, but every form consumes its sub-params so
-                // they aren't read as SGR codes of their own.
+                // they aren't read as SGR codes of their own. A short or
+                // unknown form takes the rest of the params with it.
                 let submode = parts.get(k + 1).and_then(|s| s.parse::<u16>().ok());
                 match submode {
                     Some(2) if parts.len() >= k + 5 => {
@@ -116,7 +117,7 @@ fn apply_sgr(params: &str, cur: &mut Option<Rgb>) {
                         k += 5;
                     }
                     Some(5) if parts.len() >= k + 3 => k += 3,
-                    _ => k += 1,
+                    _ => k = parts.len(),
                 }
             }
             30..=37 => {
@@ -502,10 +503,26 @@ mod tests {
     }
 
     #[test]
-    fn truncated_extended_colour_leaks_sub_params() {
-        // Too few parts for 38;2;R;G;B: 38 is skipped and each later part
-        // is read as an SGR code of its own, so 0 resets and 31 sets red.
-        assert_eq!(rgbs("\x1b[32m\x1b[38;2;0;31mA"), [Some((170, 0, 0))]);
+    fn truncated_or_unknown_extended_colour_consumes_the_rest() {
+        // Too few parts for the submode, or a submode we don't know: the
+        // rest of the params belong to it, and none is read as its own
+        // SGR code. The current colour is left alone.
+        for seq in [
+            "38;2;0;31",
+            "48;2;0;31",
+            "58;2;0;31",
+            "38;5",
+            "38;3;0;0;31;0",
+            "48;4;0;0;31;0",
+            "38;1;31",
+            "38;;31",
+        ] {
+            assert_eq!(
+                rgbs(&format!("\x1b[32m\x1b[{seq}mA")),
+                [Some((0, 170, 0))],
+                "{seq}"
+            );
+        }
         assert_eq!(rgbs("\x1b[38;2;1;2mA"), [None]);
         assert_eq!(rgbs("\x1b[31m\x1b[38mA"), [Some((170, 0, 0))]);
         assert_eq!(rgbs("\x1b[31m\x1b[38;5mA"), [Some((170, 0, 0))]);
