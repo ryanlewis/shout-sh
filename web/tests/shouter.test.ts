@@ -81,4 +81,24 @@ describe('Shouter', () => {
 		s.setPreset('sunset');
 		expect(onChange.mock.calls[4]?.[0].preset).toBe('sunset');
 	});
+	it('setAdvanced merges advanced fields and state() returns the latest state', async () => {
+		const input = document.createElement('input');
+		input.value = 'HI';
+		const onChange = vi.fn();
+		const s = mountShouter({ input, initial, onChange });
+		await Promise.resolve();
+		onChange.mockClear();
+
+		s.setAdvanced({ letterSpacing: 3, maxLength: 7, padding: 0, background: 'red' });
+		expect(onChange).toHaveBeenCalledTimes(1);
+		expect(s.state()).toEqual({
+			...initial,
+			text: 'HI',
+			letterSpacing: 3,
+			maxLength: 7,
+			padding: 0,
+			background: 'red',
+		});
+		expect(onChange.mock.calls[0]?.[0]).toEqual(s.state());
+	});
 });
