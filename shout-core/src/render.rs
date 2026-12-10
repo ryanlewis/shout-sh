@@ -831,9 +831,9 @@ mod tests {
 
     #[test]
     fn color_enum_rejects_other_names() {
-        // `graybright` is not a colour, though the error message suggests
-        // every colour has a `*bright` variant. Background-only names, the
-        // empty name and other casings are not colours either.
+        // `graybright` is not a colour: gray has no `*bright` variant.
+        // Background-only names, the empty name and other casings are not
+        // colours either.
         for name in [
             "graybright",
             "black",

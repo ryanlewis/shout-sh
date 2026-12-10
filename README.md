@@ -189,7 +189,8 @@ open-stream cap, put a throwaway `SLOT_KEY_SECRET=...` line there; without
 it the cap is off. `just smoke` passes its own value.
 
 needs rust with the `wasm32-unknown-unknown` target, `wasm-pack`,
-`worker-build` (`cargo install worker-build --version =0.9.0 --locked`),
+`worker-build` (`cargo install worker-build --version =<v> --locked`, with
+`<v>` from `WORKER_BUILD_VERSION` in `.github/workflows/ci.yml`),
 node and pnpm.
 
 the worker lives in `shout-worker/`. routing, parsing and stream framing are
