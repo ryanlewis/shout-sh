@@ -54,6 +54,12 @@ describe('FontPicker', () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
+	it('falls back to the first chip as tab stop when the initial font matches none', () => {
+		const { checked, tabbable } = mount('nope' as FontName);
+		expect(checked()).toEqual([]);
+		expect(tabbable()).toEqual(['block']);
+	});
+
 	it('click selects a chip, moves the roving tabindex and fires onChange', () => {
 		const { chip, checked, tabbable, onChange } = mount();
 		chip('3d').click();

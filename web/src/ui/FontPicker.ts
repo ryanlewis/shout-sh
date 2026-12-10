@@ -27,12 +27,14 @@ export function mountFontPicker(
 	root.innerHTML = '';
 	let current: FontName = initial;
 
+	// Roving tab stop starts on the checked chip, or the first if none matches.
+	const tabStop = Math.max(0, FONTS.indexOf(initial));
 	const buttons: HTMLButtonElement[] = FONTS.map((name, idx) => {
 		const btn = document.createElement('button');
 		btn.type = 'button';
 		btn.setAttribute('role', 'radio');
 		btn.setAttribute('data-font', name);
-		btn.setAttribute('tabindex', name === initial ? '0' : '-1');
+		btn.setAttribute('tabindex', idx === tabStop ? '0' : '-1');
 		btn.textContent = name;
 		btn.addEventListener('click', () => select(name));
 		btn.addEventListener('keydown', (e) => onKey(e, idx));

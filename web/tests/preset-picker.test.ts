@@ -56,6 +56,12 @@ describe('PresetPicker', () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
+	it('falls back to the first chip as tab stop when the initial preset matches none', () => {
+		const { checked, tabbable } = mount('nope' as PresetName);
+		expect(checked()).toEqual([]);
+		expect(tabbable()).toEqual(['']);
+	});
+
 	it('click selects a chip, moves the roving tabindex and fires onChange', () => {
 		const { chip, checked, tabbable, onChange } = mount();
 		chip('mint').click();
