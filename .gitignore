@@ -8,6 +8,7 @@
 /web/src/wasm-pkg/
 /web/dist/
 /web/node_modules/
+/web/coverage/
 
 # Cloudflare Worker: wrangler state, worker-build output, wrangler install
 /shout-worker/.wrangler/

@@ -12,7 +12,7 @@
 //! on the host with a fake clock.
 
 use shout_core::parser::{Mode, RenderConfig};
-use shout_core::render::{RenderError, emit_shaded, render_cells};
+use shout_core::render::{RenderError, emit_shaded_into, render_cells};
 use shout_core::sgr::{self, Cell, ansi};
 use shout_core::shader::Shader;
 
@@ -23,6 +23,9 @@ pub const MAX_BYTES_PER_SEC: u64 = 1_000_000;
 /// Most bytes one stream may send in total. The same banner at the default
 /// 10 fps for 60 s is about 35 MB.
 pub const MAX_STREAM_BYTES: u64 = 64_000_000;
+
+/// Sent before frame 0: hide the cursor, clear the screen, go home.
+const CLEAR: [&str; 3] = [ansi::HIDE_CURSOR, ansi::CLEAR_SCREEN, ansi::CURSOR_HOME];
 
 /// Lower `fps`, then `timeout`, so that a stream whose redraws are
 /// `frame_bytes` long stays under `MAX_BYTES_PER_SEC` and
@@ -63,10 +66,13 @@ pub enum Step {
 
 pub struct Animation {
     cells: Vec<Cell>,
-    /// Frame 0, rendered up front to size the stream. Taken on first step.
+    /// Frame 0 behind the clear, rendered up front to size the stream.
+    /// Taken on first step.
     first: String,
     shader: Shader,
     up: String,
+    /// Bytes to reserve for a later frame: `up` plus `sgr::emit_capacity`.
+    frame_capacity: usize,
     tick_ms: u64,
     timeout_ms: u64,
     /// `(fps, timeout)` after `cap`, when it lowered either one.
@@ -99,11 +105,17 @@ impl Animation {
         } else {
             String::from("\r")
         };
-        let first = emit_shaded(&cells, &shader, 0);
+        let emit_capacity = sgr::emit_capacity(&cells);
+        let mut first = CLEAR.concat();
+        let clear_len = first.len();
+        first.reserve(emit_capacity);
+        emit_shaded_into(&cells, &shader, 0, &mut first);
         // Every later frame is the cursor-up plus a frame about this size.
+        let frame_bytes = up.len() + first.len() - clear_len;
         let asked = (cfg.fps.max(1), cfg.timeout);
-        let (fps, timeout) = cap(up.len() + first.len(), asked.0, asked.1);
+        let (fps, timeout) = cap(frame_bytes, asked.0, asked.1);
         Ok(Self {
+            frame_capacity: up.len() + emit_capacity,
             cells,
             first,
             shader,
@@ -139,13 +151,7 @@ impl Animation {
             self.start_ms = now_ms;
             self.next_due_ms = now_ms + self.tick_ms;
             self.frame = 1;
-            return Step::Frame(format!(
-                "{}{}{}{}",
-                ansi::HIDE_CURSOR,
-                ansi::CLEAR_SCREEN,
-                ansi::CURSOR_HOME,
-                std::mem::take(&mut self.first),
-            ));
+            return Step::Frame(std::mem::take(&mut self.first));
         }
         let deadline = self.start_ms + self.timeout_ms;
         if now_ms >= deadline {
@@ -155,11 +161,11 @@ impl Animation {
         if now_ms < self.next_due_ms {
             return Step::Wait(self.next_due_ms.min(deadline) - now_ms);
         }
-        let out = format!(
-            "{}{}",
-            self.up,
-            emit_shaded(&self.cells, &self.shader, self.frame)
-        );
+        // One buffer with the cursor-up first, so the frame is not built
+        // separately and then copied in behind it.
+        let mut out = String::with_capacity(self.frame_capacity);
+        out.push_str(&self.up);
+        emit_shaded_into(&self.cells, &self.shader, self.frame, &mut out);
         self.frame += 1;
         self.next_due_ms += self.tick_ms;
         if self.next_due_ms <= now_ms {
