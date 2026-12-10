@@ -16,6 +16,8 @@
 //! tests check which asset path is requested and with which headers;
 //! `just smoke` checks the bytes through `wrangler dev`.
 
+use shout_core::sgr::parse as parse_cells;
+use shout_core::shader::slot_of;
 use shout_worker::app::{Body, Limit, Reply, Request, handle, help_text, plan};
 use shout_worker::event::RenderKind;
 
@@ -192,6 +194,35 @@ fn fire_once_emits_truecolor_sgr() {
     assert!(text(&r).contains("\x1b[38;2;"), "expected truecolor SGR");
 }
 
+/// `render_cells` paints each colour slot with a marker colour for the
+/// shaders to read. No glyph may keep one in a response.
+fn assert_no_sentinels(body: &str) {
+    for c in parse_cells(body).iter().filter(|c| c.ch != ' ') {
+        assert_eq!(slot_of(c), None, "slot sentinel on {c:?}");
+    }
+}
+
+#[test]
+fn static_fire_has_no_slot_sentinels() {
+    // block (the default font) has two colour slots.
+    let r = get("/fire+once/hi");
+    assert_eq!(r.status, 200);
+    assert_no_sentinels(text(&r));
+
+    let r = get("/fire/hi?format=json");
+    assert_eq!(r.status, 200);
+    let v: serde_json::Value = serde_json::from_str(text(&r)).unwrap();
+    assert_no_sentinels(v["render"].as_str().unwrap());
+
+    // A browser asking for text gets a static frame, not a stream.
+    let r = handle(&Request {
+        user_agent: Some("Mozilla/5.0"),
+        ..req("/fire/hi")
+    });
+    assert_eq!(r.status, 200);
+    assert_no_sentinels(text(&r));
+}
+
 #[test]
 fn json_format_returns_json() {
     let r = get("/HELLO?format=json");
@@ -211,6 +242,21 @@ fn rainbow_once_end_to_end() {
     assert!(
         text(&r).contains("\x1b[38;2;"),
         "expected truecolor SGR in rainbow output"
+    );
+}
+
+#[test]
+fn valued_once_and_animate_queries_over_http() {
+    for q in ["once=1", "once=true", "once=yes"] {
+        let r = get(&format!("/rainbow/party?{q}"));
+        assert!(matches!(r.body, Body::Text(_)), "{q} should be static");
+    }
+    let r = get("/rainbow+once/party?once=0");
+    assert!(matches!(r.body, Body::Stream(_)), "once=0 should stream");
+    let r = get("/rainbow/party?animate=0");
+    assert!(
+        matches!(r.body, Body::Text(_)),
+        "animate=0 should be static"
     );
 }
 

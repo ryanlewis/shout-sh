@@ -118,6 +118,12 @@ $ curl 'shout.sh/HELLO?format=json'
 supported: `font`, `mode`, `color`, `preset`, `format`, `animate`, `once`,
 `fps`, `timeout`. query params override path directives.
 
+`animate` and `once` work bare (`?once`) or with a value: `1`, `true`, `yes`
+or `on` turn them on; `0`, `false`, `no` or `off` turn them off, so
+`?animate=0` gives rainbow or fire a single static frame and `?once=0` undoes
+a `once` in the path. other values are ignored. `?fps` and `?timeout` above
+their cap use the cap.
+
 `format=json` always returns a single static frame — json and animation
 don't mix.
 
