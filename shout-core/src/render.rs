@@ -954,10 +954,14 @@ mod tests {
     #[test]
     fn browser_gradient_skips_letters_the_font_lacks() {
         // A letter missing from the font adds nothing to the measured width
-        // and nothing to the render.
-        let with = render_cells(&browser_cfg("h\u{e9}i", "simple", Mode::Fire, "")).unwrap();
-        let without = render_cells(&browser_cfg("hi", "simple", Mode::Fire, "")).unwrap();
-        assert_eq!(layout(&with), layout(&without));
+        // and nothing to the render, also when the line is wide enough to be
+        // fitted.
+        for text in ["hi", "the quick brown fox jumps over the lazy dog"] {
+            let with = text.replacen('i', "i\u{e9}", 1);
+            let with = render_cells(&browser_cfg(&with, "simple", Mode::Fire, "")).unwrap();
+            let without = render_cells(&browser_cfg(text, "simple", Mode::Fire, "")).unwrap();
+            assert_eq!(layout(&with), layout(&without), "{text}");
+        }
     }
 
     #[test]
@@ -1000,5 +1004,8 @@ mod tests {
         let cols = capped.iter().map(|c| c.col + 1).max().unwrap();
         assert!(usize::from(cols) <= GRADIENT_MAX_WIDTH, "{cols} columns");
         assert_eq!(layout(&capped), layout(&render_cells(&cfg(0)).unwrap()));
+        // A max_length narrower than the fitted line is kept.
+        let narrow = sgr::row_count(&render_cells(&cfg(3)).unwrap());
+        assert!(narrow > sgr::row_count(&capped), "{narrow} rows");
     }
 }
