@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 shout-core = { path = "../shout-core" }
 percent-encoding = "=2.3.2"
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 # Keyed hash of the client key that names its StreamSlots object. See
 # slots::object_name.
 hmac = "=0.13.0"
