@@ -49,12 +49,10 @@ describe('PresetPicker', () => {
 		expect(root.querySelector('span')).toBeNull();
 	});
 
-	// Pins current behaviour: the roving tab stop starts on the first chip, not
-	// the checked one as the ARIA radio-group pattern expects.
-	it('marks the initial preset checked but leaves the first chip tabbable', () => {
+	it('marks the initial preset checked and makes it the only tab stop', () => {
 		const { checked, tabbable, onChange } = mount('ocean');
 		expect(checked()).toEqual(['ocean']);
-		expect(tabbable()).toEqual(['']);
+		expect(tabbable()).toEqual(['ocean']);
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
