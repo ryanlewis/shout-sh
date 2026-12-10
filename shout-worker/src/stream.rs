@@ -14,7 +14,7 @@
 use shout_core::parser::{Mode, RenderConfig};
 use shout_core::render::{RenderError, emit_shaded, render_cells};
 use shout_core::sgr::{self, Cell, ansi};
-use shout_core::shader::Shader;
+use shout_core::shader::{Filter, Shader};
 
 /// Most bytes per second one stream may send. The largest banner a normal
 /// phrase makes (three words in `3d`, about 58 KB a frame) needs 0.6 MB/s
@@ -155,11 +155,12 @@ impl Animation {
         if now_ms < self.next_due_ms {
             return Step::Wait(self.next_due_ms.min(deadline) - now_ms);
         }
-        let out = format!(
-            "{}{}",
-            self.up,
-            emit_shaded(&self.cells, &self.shader, self.frame)
-        );
+        // One buffer with the cursor-up first, so the frame is not built
+        // separately and then copied in behind it.
+        let mut out = String::with_capacity(self.up.len() + sgr::emit_capacity(&self.cells));
+        out.push_str(&self.up);
+        let frame = self.frame;
+        sgr::emit_with(&self.cells, |c| self.shader.shade(c, frame), &mut out);
         self.frame += 1;
         self.next_due_ms += self.tick_ms;
         if self.next_due_ms <= now_ms {
