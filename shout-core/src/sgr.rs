@@ -99,14 +99,18 @@ fn apply_sgr(params: &str, cur: &mut Option<Rgb>) {
                 *cur = None;
                 k += 1;
             }
-            38 => {
-                // 38;2;R;G;B (truecolor) or 38;5;N (256-color)
+            38 | 48 => {
+                // 38;2;R;G;B (truecolor) or 38;5;N (256-color); 48 is the
+                // same shape for the background. Cells carry no background,
+                // so 48 only consumes its sub-params.
                 if let Some(submode) = parts.get(k + 1).and_then(|s| s.parse::<u16>().ok()) {
                     if submode == 2 && parts.len() >= k + 5 {
-                        let r = parts[k + 2].parse().unwrap_or(0);
-                        let g = parts[k + 3].parse().unwrap_or(0);
-                        let b = parts[k + 4].parse().unwrap_or(0);
-                        *cur = Some((r, g, b));
+                        if n == 38 {
+                            let r = parts[k + 2].parse().unwrap_or(0);
+                            let g = parts[k + 3].parse().unwrap_or(0);
+                            let b = parts[k + 4].parse().unwrap_or(0);
+                            *cur = Some((r, g, b));
+                        }
                         k += 5;
                         continue;
                     }
@@ -507,6 +511,17 @@ mod tests {
         assert_eq!(rgbs("\x1b[38;2;1;2mA"), [None]);
         assert_eq!(rgbs("\x1b[31m\x1b[38mA"), [Some((170, 0, 0))]);
         assert_eq!(rgbs("\x1b[31m\x1b[38;5mA"), [Some((170, 0, 0))]);
+    }
+
+    #[test]
+    fn bg_sub_params_are_not_read_as_fg() {
+        // 48;2;R;G;B and 48;5;N set the background, which cells don't
+        // carry. Their sub-params must not leak into the foreground.
+        assert_eq!(rgbs("\x1b[48;2;0;0;31mA"), [None]);
+        assert_eq!(rgbs("\x1b[32m\x1b[48;2;0;0;31mA"), [Some((0, 170, 0))]);
+        assert_eq!(rgbs("\x1b[48;5;31mA"), [None]);
+        assert_eq!(rgbs("\x1b[48;2;1;2;3;31mA"), [Some((170, 0, 0))]);
+        assert_eq!(rgbs("\x1b[48;5;0;38;2;4;5;6mA"), [Some((4, 5, 6))]);
     }
 
     #[test]
