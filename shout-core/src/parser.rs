@@ -464,7 +464,8 @@ mod tests {
 
     #[test]
     fn width_directive_matches_but_is_ignored() {
-        assert_eq!(parse("/w120/Hi", None).text, "Hi");
+        assert_eq!(parse("/w120/Hi", None), text("Hi"));
+        assert_eq!(parse("/W80/Hi", None), text("Hi"));
     }
 
     #[test]
@@ -521,6 +522,10 @@ mod tests {
     #[test]
     fn width_with_non_numeric_is_no_match() {
         assert_eq!(parse("/wfoo/Hi", None), text("wfoo/Hi"));
+        assert_eq!(parse("/w/Hi", None), text("w/Hi"));
+        assert_eq!(parse("/w-1/Hi", None), text("w-1/Hi"));
+        // Past u32::MAX the width fails to parse, so the segment is text.
+        assert_eq!(parse("/w99999999999/Hi", None), text("w99999999999/Hi"));
     }
 
     #[test]
@@ -873,9 +878,9 @@ mod tests {
     }
 
     #[test]
-    fn query_fps_and_timeout_overflow_fall_back() {
-        // Current behaviour, see fix PR: values past u32::MAX fail to parse
-        // and leave the default instead of clamping to the cap.
+    fn query_fps_and_timeout_overflow_bug_pinned() {
+        // Pinned bug, changed by the follow-up fix(core) PR: values past
+        // u32::MAX fail to parse and leave the default instead of the cap.
         let cfg = q("fps=99999999999&timeout=99999999999");
         assert_eq!(cfg.fps, DEFAULT_FPS);
         assert_eq!(cfg.timeout, DEFAULT_TIMEOUT);
@@ -948,8 +953,9 @@ mod tests {
     }
 
     #[test]
-    fn query_valued_once_and_animate_ignored() {
-        // Current behaviour, see fix PR: only the valueless forms count.
+    fn query_valued_once_and_animate_bug_pinned() {
+        // Pinned bug, changed by the follow-up fix(core) PR: only the
+        // valueless forms count.
         for v in ["1", "true", "yes"] {
             assert!(!q(&format!("once={v}")).once, "once={v}");
             assert!(!q(&format!("animate={v}")).animate, "animate={v}");
@@ -976,14 +982,5 @@ mod tests {
             }
         );
         assert_eq!(parse("/spaceless/Hi", Some("pad=3")).padding, 3);
-    }
-
-    #[test]
-    fn width_directive_changes_nothing_else() {
-        assert_eq!(parse("/w120/Hi", None), text("Hi"));
-        assert_eq!(parse("/W80/Hi", None), text("Hi"));
-        assert_eq!(parse("/w/Hi", None), text("w/Hi"));
-        assert_eq!(parse("/w-1/Hi", None), text("w-1/Hi"));
-        assert_eq!(parse("/w99999999999/Hi", None), text("w99999999999/Hi"));
     }
 }
