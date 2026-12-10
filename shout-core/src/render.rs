@@ -13,7 +13,7 @@ use crate::parser::{Mode, RenderConfig};
 use crate::presets;
 use crate::sanitize::sanitize_ansi;
 use crate::sgr::{self, Cell};
-use crate::shader::{Filter, Rainbow, SLOT_SENTINELS};
+use crate::shader::{Filter, SLOT_SENTINELS, Shader};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RenderError {
@@ -419,12 +419,60 @@ pub fn emit_shaded<F: Filter>(cells: &[Cell], filter: &F, frame: u64) -> String 
     out
 }
 
+/// Render `cfg` as one static ANSI frame. Shader modes render frame 0 of
+/// their animation, as the stream and the playground do, so no glyph keeps
+/// a slot sentinel colour from `render_raw`.
 pub fn render_config(cfg: &RenderConfig) -> Result<String, RenderError> {
-    if matches!(cfg.mode, Some(Mode::Rainbow)) {
-        let cells = render_cells(cfg)?;
-        return Ok(emit_shaded(&cells, &Rainbow, 0));
+    match cfg.mode {
+        Some(mode @ (Mode::Rainbow | Mode::Fire)) => {
+            let raw = render_raw(cfg)?;
+            let cells = sgr::parse(&raw);
+            let shader = Shader::for_mode(mode, sgr::row_count(&cells));
+            Ok(reframe(&raw, &emit_shaded(&cells, &shader, 0)))
+        }
+        None | Some(Mode::Solid) => render_raw(cfg),
     }
-    render_raw(cfg)
+}
+
+/// `sgr::parse` keeps only glyphs and their foreground colours, so a frame
+/// emitted from `raw`'s cells loses what `raw` carries around the glyphs:
+/// the blank rows after the last glyph and the background escapes cfonts
+/// wraps the banner in. Put them back around `frame`.
+fn reframe(raw: &str, frame: &str) -> String {
+    let rest = raw.trim_start_matches('\n');
+    let lead = raw.len() - rest.len();
+    let body = rest.trim_end_matches('\n');
+    let tail = &rest[body.len()..];
+    // cfonts opens the background right after the leading blank rows and
+    // closes it after the last glyph.
+    let open = body
+        .strip_prefix("\x1b[")
+        .and_then(|r| r.split_once('m'))
+        .filter(|(params, _)| is_bg_sgr(params))
+        .map_or("", |(params, _)| &body[..params.len() + 3]);
+    let close = if !open.is_empty() && body.ends_with(BG_DEFAULT) {
+        BG_DEFAULT
+    } else {
+        ""
+    };
+    let (lead_rows, glyphs) = frame.split_at(lead.min(frame.len()));
+    let mut out = String::with_capacity(frame.len() + open.len() + close.len() + tail.len());
+    out.push_str(lead_rows);
+    out.push_str(open);
+    out.push_str(glyphs);
+    out.push_str(close);
+    out.push_str(tail);
+    out
+}
+
+const BG_DEFAULT: &str = "\x1b[49m";
+
+/// Whether an SGR parameter list sets the background colour.
+fn is_bg_sgr(params: &str) -> bool {
+    matches!(
+        params.split(';').next().and_then(|p| p.parse::<u8>().ok()),
+        Some(40..=48 | 100..=107)
+    )
 }
 
 pub fn banner() -> String {
@@ -614,6 +662,81 @@ mod tests {
         assert!(has_s0 && has_s1, "expected both slot sentinels in cells");
     }
 
+    /// `s` without its SGR escapes: the glyphs and line breaks.
+    fn strip_sgr(s: &str) -> String {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(i) = rest.find('\x1b') {
+            out.push_str(&rest[..i]);
+            rest = rest[i..].split_once('m').map_or("", |(_, r)| r);
+        }
+        out.push_str(rest);
+        out
+    }
+
+    #[test]
+    fn static_fire_paints_glyphs_in_fire_colours() {
+        // No glyph keeps a slot sentinel colour, on multi-slot or one-slot
+        // fonts, and every glyph is a flame or ember colour. Spaces keep
+        // the colour cfonts gave them, as in the animation; they draw
+        // nothing.
+        for font in ["3d", "block", "chrome", "tiny"] {
+            let cfg = RenderConfig {
+                font: font.into(),
+                mode: Some(Mode::Fire),
+                ..base("hi")
+            };
+            let out = render_config(&cfg).unwrap();
+            let glyphs: Vec<Cell> = sgr::parse(&out)
+                .into_iter()
+                .filter(|c| c.ch != ' ')
+                .collect();
+            assert!(!glyphs.is_empty(), "{font}");
+            for c in glyphs {
+                assert_eq!(crate::shader::slot_of(&c), None, "{font}: {c:?}");
+                let (r, g, b) = c.rgb.unwrap_or_else(|| panic!("{font}: bare {c:?}"));
+                assert!(r > g && b <= 40, "{font}: {c:?} is not a fire colour");
+            }
+        }
+    }
+
+    #[test]
+    fn static_shaded_keeps_the_solid_layout() {
+        // The shaded modes recolour the glyphs of the solid render and keep
+        // everything around them: the padding rows above and below, the
+        // final newline and the background.
+        for font in ["block", "chrome", "tiny"] {
+            for padding in [0, 1, 2] {
+                for bg in ["", "red"] {
+                    let cfg = |mode| RenderConfig {
+                        font: font.into(),
+                        mode: Some(mode),
+                        padding,
+                        background: bg.into(),
+                        ..base("hi")
+                    };
+                    let solid = render_config(&cfg(Mode::Solid)).unwrap();
+                    for mode in [Mode::Fire, Mode::Rainbow] {
+                        let out = render_config(&cfg(mode)).unwrap();
+                        let at = format!("{font} pad {padding} bg {bg:?} {mode:?}");
+                        assert_eq!(strip_sgr(&out), strip_sgr(&solid), "{at}");
+                        let opens = |s: &str| s.matches("\x1b[41m").count();
+                        assert_eq!(opens(&out), opens(&solid), "{at}");
+                        // The background opens after the padding rows, as
+                        // in the solid render, so they stay unpainted.
+                        let before_bg = |s: &str| s.find("\x1b[41m").map(|i| s[..i].to_string());
+                        assert_eq!(before_bg(&out), before_bg(&solid), "{at}");
+                        let tail = |s: &str| {
+                            let body = s.trim_end_matches('\n');
+                            (s.len() - body.len(), body.ends_with(BG_DEFAULT))
+                        };
+                        assert_eq!(tail(&out), tail(&solid), "{at}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn browser_to_sgr_strips_wrapper_and_rewrites_spans() {
         let in_ = "<div style=\"font-family:monospace\"><span style=\"color:#ff00aa\">A█</span><br>\n<span style=\"color:#00aaff\">B</span></div>";
@@ -786,7 +909,7 @@ mod tests {
 
     #[test]
     fn emit_shaded_fits_capacity() {
-        use crate::shader::{Identity, Shader};
+        use crate::shader::{Identity, Rainbow};
         for mode in [Mode::Solid, Mode::Rainbow, Mode::Fire] {
             let cells = render_cells(&RenderConfig {
                 mode: Some(mode),

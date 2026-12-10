@@ -375,3 +375,20 @@ fn large_banner_lowers_fps_before_timeout() {
     let r = get(&format!("/rainbow+block/{}", "W".repeat(200)));
     assert_eq!(r.header(CAPPED_HEADER), Some("fps=3; timeout=60"));
 }
+
+#[test]
+fn static_fire_is_the_first_stream_frame() {
+    // `once` renders frame 0 of the stream, plus the trailing newline the
+    // stream leaves for its end.
+    let once = match get("/fire+once/hi").body {
+        Body::Text(s) => s,
+        other => panic!("expected text, got {other:?}"),
+    };
+    let Step::Frame(first) = animation(get("/fire/hi")).step(0) else {
+        panic!("expected the first frame");
+    };
+    let frame = first
+        .strip_prefix("\x1b[?25l\x1b[2J\x1b[H")
+        .expect("stream preamble");
+    assert_eq!(frame, once.trim_end_matches('\n'));
+}
