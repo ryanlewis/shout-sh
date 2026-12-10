@@ -826,7 +826,10 @@ mod tests {
         // 63 ASCII bytes then a 2-byte char straddling the 64-byte cap: the
         // clip walks back so the char is dropped whole.
         let v = "a".repeat(MAX_QUERY_VALUE_LEN - 1) + "é";
-        assert_eq!(q(&format!("font={v}")).font, "a".repeat(63));
+        assert_eq!(
+            q(&format!("font={v}")).font,
+            "a".repeat(MAX_QUERY_VALUE_LEN - 1)
+        );
         let v = "a".repeat(MAX_QUERY_VALUE_LEN + 10);
         assert_eq!(
             q(&format!("font={v}")).font,
