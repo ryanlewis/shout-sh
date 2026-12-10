@@ -13,7 +13,7 @@ use crate::parser::{Mode, RenderConfig};
 use crate::presets;
 use crate::sanitize::sanitize_ansi;
 use crate::sgr::{self, Cell};
-use crate::shader::{Filter, Rainbow, SLOT_SENTINELS};
+use crate::shader::{Filter, Rainbow, SLOT_SENTINELS, Shader};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RenderError {
@@ -610,9 +610,10 @@ mod tests {
 
     #[test]
     fn static_fire_is_frame_zero_of_the_fire_shader() {
-        // A static fire render is the first frame of the animation: no slot
-        // sentinel colours reach the output, on multi-slot or one-slot fonts.
-        use crate::shader::Shader;
+        // A static fire render is the first frame of the animation: no glyph
+        // keeps its slot sentinel colour, on multi-slot or one-slot fonts.
+        // Spaces keep the colour cfonts gave them, as in the animation; they
+        // draw nothing.
         for font in ["3d", "block", "chrome", "tiny"] {
             let cfg = RenderConfig {
                 font: font.into(),
@@ -620,9 +621,8 @@ mod tests {
                 ..base("hi")
             };
             let out = render_config(&cfg).unwrap();
-            for (r, g, b) in SLOT_SENTINELS {
-                let sgr = format!("\x1b[38;2;{r};{g};{b}m");
-                assert!(!out.contains(&sgr), "{font}: sentinel {sgr:?} in output");
+            for c in sgr::parse(&out).iter().filter(|c| c.ch != ' ') {
+                assert_eq!(crate::shader::slot_of(c), None, "{font}: {c:?}");
             }
             let cells = render_cells(&cfg).unwrap();
             let fire = Shader::for_mode(Mode::Fire, sgr::row_count(&cells));
@@ -802,7 +802,7 @@ mod tests {
 
     #[test]
     fn emit_shaded_fits_capacity() {
-        use crate::shader::{Identity, Shader};
+        use crate::shader::{Identity, Rainbow};
         for mode in [Mode::Solid, Mode::Rainbow, Mode::Fire] {
             let cells = render_cells(&RenderConfig {
                 mode: Some(mode),

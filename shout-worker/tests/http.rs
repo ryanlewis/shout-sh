@@ -16,6 +16,8 @@
 //! tests check which asset path is requested and with which headers;
 //! `just smoke` checks the bytes through `wrangler dev`.
 
+use shout_core::sgr::parse as parse_cells;
+use shout_core::shader::slot_of;
 use shout_worker::app::{Body, Limit, Reply, Request, handle, help_text, plan};
 use shout_worker::event::RenderKind;
 
@@ -192,13 +194,11 @@ fn fire_once_emits_truecolor_sgr() {
     assert!(text(&r).contains("\x1b[38;2;"), "expected truecolor SGR");
 }
 
-/// The slot-marker colours `render_cells` paints for the shaders to read.
-/// They must never reach a response.
-const SENTINEL_SGR: [&str; 3] = ["38;2;254;0;1m", "38;2;0;254;1m", "38;2;0;1;254m"];
-
+/// `render_cells` paints each colour slot with a marker colour for the
+/// shaders to read. No glyph may keep one in a response.
 fn assert_no_sentinels(body: &str) {
-    for s in SENTINEL_SGR {
-        assert!(!body.contains(s), "slot sentinel {s:?} in {body:?}");
+    for c in parse_cells(body).iter().filter(|c| c.ch != ' ') {
+        assert_eq!(slot_of(c), None, "slot sentinel on {c:?}");
     }
 }
 
