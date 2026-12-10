@@ -471,8 +471,8 @@ impl DurableObject for StreamSlots {
             self.save(&slots).await?;
         }
         match refused {
-            Some(secs) => Ok(Response::ok(secs.to_string())?.with_status(429)),
-            None => Ok(Response::empty()?.with_status(204)),
+            Some(secs) => Ok(Response::ok(secs.to_string())?.with_status(slots::SLOT_REFUSED)),
+            None => Ok(Response::empty()?.with_status(slots::SLOT_OK)),
         }
     }
 

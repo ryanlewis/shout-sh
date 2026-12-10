@@ -184,6 +184,11 @@ pub fn lease_ms(timeout_ms: u64) -> u64 {
     timeout_ms.saturating_add(LEASE_MARGIN_MS)
 }
 
+/// The object's status when it took or released a slot.
+pub const SLOT_OK: u16 = 204;
+/// The object's status over the cap. The body is the seconds to wait.
+pub const SLOT_REFUSED: u16 = 429;
+
 /// What the Worker makes of the object's answer to `Call::Acquire`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acquired {
@@ -200,15 +205,15 @@ pub enum Acquired {
 /// Whether the Worker reads the body of an acquire answer with this
 /// status. Only a refusal carries one.
 pub fn acquire_has_body(status: u16) -> bool {
-    status == 429
+    status == SLOT_REFUSED
 }
 
 /// Read the object's answer to `Call::Acquire`: its status, and its body
 /// when `acquire_has_body` says so (`None` when it could not be read).
 pub fn acquired(status: u16, body: Option<&str>) -> Acquired {
     match status {
-        204 => Acquired::Held,
-        429 => match body.and_then(|t| t.trim().parse().ok()) {
+        SLOT_OK => Acquired::Held,
+        SLOT_REFUSED => match body.and_then(|t| t.trim().parse().ok()) {
             Some(secs) => Acquired::Refused(secs),
             None => Acquired::Open,
         },
