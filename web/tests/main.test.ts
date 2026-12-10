@@ -52,16 +52,29 @@ describe('main', () => {
 			vi.fn(() => 1),
 		);
 		vi.stubGlobal('cancelAnimationFrame', vi.fn());
+		// Each boot re-imports main.ts, whose BlockCaret hangs listeners on
+		// document and window; record them so afterEach can take them down.
+		vi.spyOn(document, 'addEventListener');
+		vi.spyOn(window, 'addEventListener');
 	});
 
 	afterEach(() => {
+		for (const target of [document, window]) {
+			for (const args of vi.mocked(target.addEventListener).mock.calls) {
+				const [type, listener, options] = args;
+				target.removeEventListener(type, listener, options);
+			}
+		}
+		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 		vi.useRealTimers();
 		loadWasm.mockReset();
 		document.body.innerHTML = '';
 	});
 
-	it('shows a fallback message when the wasm fails to load', async () => {
+	// Pins current behaviour: aria-busy stays "true" on the frame container after
+	// a load failure, so assistive tech keeps treating it as loading.
+	it('shows a fallback message when the wasm fails to load (aria-busy left set)', async () => {
 		await boot({ wasm: new Error('boom') });
 		expect(loadWasm).toHaveBeenCalledExactlyOnceWith('/_app/test.wasm');
 		const frame = $('#frame');
@@ -122,10 +135,15 @@ describe('main', () => {
 		const wasm = (await boot()) as ReturnType<typeof fakeWasm>;
 		const presets = $('#preset-picker');
 
+		const raf = vi.mocked(requestAnimationFrame);
+		raf.mockClear(); // boot already queued frames for the caret
 		$('[data-mode="fire"]').click();
 		expect(presets.classList.contains('chips--disabled')).toBe(true);
 		expect($('#term-cmd').textContent).toBe('curl shout.sh/fire/hello%7Cworld');
-		expect(requestAnimationFrame).toHaveBeenCalled();
+		expect(raf).toHaveBeenCalledTimes(1);
+		raf.mock.calls[0]?.[0](0);
+		expect(wasm.renderFrame).toHaveBeenCalledOnce();
+		expect($('#frame').innerHTML).toBe('<b>frame</b>');
 
 		$('[data-mode="solid"]').click();
 		expect(presets.classList.contains('chips--disabled')).toBe(false);
@@ -158,7 +176,9 @@ describe('main', () => {
 		expect($('#term-cmd').textContent).toBe(`curl 'shout.sh/hello%7Cworld?bg=red'`);
 	});
 
-	it('empty text renders the placeholder but keeps the URL path empty', async () => {
+	// Pins current behaviour: the preview falls back to 'hello|world' while the
+	// curl line shows an empty path, so the two disagree.
+	it('empty text renders the placeholder but the URL path stays empty', async () => {
 		const wasm = (await boot()) as ReturnType<typeof fakeWasm>;
 		vi.useFakeTimers();
 		const input = $<HTMLInputElement>('#text-in');

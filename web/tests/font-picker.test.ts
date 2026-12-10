@@ -47,6 +47,8 @@ describe('FontPicker', () => {
 		expect(root.querySelector('span')).toBeNull();
 	});
 
+	// Pins current behaviour: the roving tab stop starts on the first chip, not
+	// the checked one as the ARIA radio-group pattern expects.
 	it('marks the initial font checked but leaves the first chip tabbable', () => {
 		const { checked, tabbable, onChange } = mount('tiny');
 		expect(checked()).toEqual(['tiny']);

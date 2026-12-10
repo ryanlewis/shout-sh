@@ -103,7 +103,11 @@ describe('BlockCaret', () => {
 			input.setSelectionRange(0, 0);
 			mountBlockCaret(input);
 			input.setSelectionRange(4, 4);
+			// happy-dom's setSelectionRange fires its own 'select'; drop that
+			// frame so only the event under test can schedule one.
+			rafs.length = 0;
 			input.dispatchEvent(new Event(ev));
+			expect(rafs).toHaveLength(1);
 			expect(caretOf(parent).style.left).toBe('20px');
 			flushRaf();
 			expect(caretOf(parent).style.left).toBe('52px');
@@ -120,9 +124,10 @@ describe('BlockCaret', () => {
 		expect(rafs).toHaveLength(0);
 
 		input.focus();
-		rafs.length = 0;
 		input.setSelectionRange(1, 1);
+		rafs.length = 0;
 		document.dispatchEvent(new Event('selectionchange'));
+		expect(rafs).toHaveLength(1);
 		flushRaf();
 		expect(caretOf(parent).style.left).toBe('28px');
 	});
