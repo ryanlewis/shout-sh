@@ -38,7 +38,7 @@ export function mountPresetPicker(
 		btn.type = 'button';
 		btn.setAttribute('role', 'radio');
 		btn.setAttribute('data-preset', entry.name);
-		btn.setAttribute('tabindex', idx === 0 ? '0' : '-1');
+		btn.setAttribute('tabindex', entry.name === initial ? '0' : '-1');
 		btn.textContent = entry.label;
 		btn.addEventListener('click', () => select(entry.name));
 		btn.addEventListener('keydown', (e) => onKey(e, idx));

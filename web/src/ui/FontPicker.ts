@@ -32,7 +32,7 @@ export function mountFontPicker(
 		btn.type = 'button';
 		btn.setAttribute('role', 'radio');
 		btn.setAttribute('data-font', name);
-		btn.setAttribute('tabindex', idx === 0 ? '0' : '-1');
+		btn.setAttribute('tabindex', name === initial ? '0' : '-1');
 		btn.textContent = name;
 		btn.addEventListener('click', () => select(name));
 		btn.addEventListener('keydown', (e) => onKey(e, idx));
