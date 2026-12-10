@@ -406,10 +406,16 @@ pub fn render_cells(cfg: &RenderConfig) -> Result<Vec<Cell>, RenderError> {
     Ok(sgr::parse(&render_raw(cfg)?))
 }
 
+/// Apply a filter to a cell grid at frame N and append the ANSI bytes to
+/// `out`. Reserve `sgr::emit_capacity(cells)` up front to avoid regrowth.
+pub fn emit_shaded_into<F: Filter>(cells: &[Cell], filter: &F, frame: u64, out: &mut String) {
+    sgr::emit_with(cells, |c| filter.shade(c, frame), out);
+}
+
 /// Apply a filter to a cell grid at frame N and emit the ANSI bytes.
 pub fn emit_shaded<F: Filter>(cells: &[Cell], filter: &F, frame: u64) -> String {
     let mut out = String::with_capacity(sgr::emit_capacity(cells));
-    sgr::emit_with(cells, |c| filter.shade(c, frame), &mut out);
+    emit_shaded_into(cells, filter, frame, &mut out);
     out
 }
 

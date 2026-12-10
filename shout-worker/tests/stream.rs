@@ -9,7 +9,10 @@
 //! Stream framing and pacing, driven with a fake clock.
 
 use shout_core::fonts::FONTS;
-use shout_core::parser::{MAX_FPS, MAX_TIMEOUT};
+use shout_core::parser::{MAX_FPS, MAX_TIMEOUT, Mode};
+use shout_core::render::{emit_shaded, render_cells};
+use shout_core::sgr::{self, ansi};
+use shout_core::shader::Shader;
 use shout_worker::app::{Body, CAPPED_HEADER, Reply, Request, handle};
 use shout_worker::stream::{Animation, MAX_BYTES_PER_SEC, MAX_STREAM_BYTES, Step, cap};
 
@@ -177,6 +180,37 @@ fn timeout_zero_clamps_to_default_not_hang() {
     // ?timeout=0 → default 60s, not an instant close or a hang.
     let chunks = run(animation(get("/rainbow/hi?timeout=0&fps=1")));
     assert_eq!(chunks.len(), 61);
+}
+
+/// Every frame is byte-for-byte the frame `emit_shaded` makes, behind the
+/// clear (frame 0) or the cursor-up (later frames).
+#[test]
+fn frames_match_emit_shaded() {
+    for uri in ["/rainbow/hi", "/fire/shout.sh", "/animate/hi"] {
+        let q = "fps=10&timeout=1";
+        let cfg = shout_core::parser::parse(uri, Some(q));
+        let cells = render_cells(&cfg).unwrap();
+        let rows = sgr::row_count(&cells);
+        let shader = Shader::for_mode(cfg.mode.unwrap_or(Mode::Solid), rows);
+        let chunks = run(animation(get(&format!("{uri}?{q}"))));
+        let (end, frames) = chunks.split_last().unwrap();
+        assert!(end.starts_with(ansi::SGR_RESET), "{uri}");
+        assert_eq!(frames.len(), 10, "{uri}");
+        for (n, got) in frames.iter().enumerate() {
+            let body = emit_shaded(&cells, &shader, n as u64);
+            let want = if n == 0 {
+                format!(
+                    "{}{}{}{body}",
+                    ansi::HIDE_CURSOR,
+                    ansi::CLEAR_SCREEN,
+                    ansi::CURSOR_HOME
+                )
+            } else {
+                format!("\x1b[{rows}A\r{body}")
+            };
+            assert_eq!(got, &want, "{uri} frame {n}");
+        }
+    }
 }
 
 #[test]
