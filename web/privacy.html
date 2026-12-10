@@ -19,11 +19,6 @@
 		<meta name="twitter:image" content="https://shout.sh/og.png" />
 		<link rel="stylesheet" href="/_app/main.css" />
 		<script
-			defer
-			src="https://analytics.rlew.io/script.js"
-			data-website-id="262c65da-7557-48e8-b1ea-6638d3bb6f8c"
-		></script>
-		<script
 			id="counterscale-script"
 			data-site-id="shout.sh"
 			src="https://stats.rlew.io/tracker.js"
@@ -75,30 +70,21 @@
 
 					<h2>analytics</h2>
 					<p>
-						The web playground at shout.sh runs a self-hosted instance of Umami at
-						<a href="https://analytics.rlew.io">analytics.rlew.io</a> to count page
-						views. Umami does not set cookies, does not follow you across sites, and
+						The web playground at shout.sh runs a self-hosted instance of Counterscale
+						on Cloudflare at <a href="https://stats.rlew.io">stats.rlew.io</a> to count
+						page views. It does not set cookies, does not follow you across sites, and
 						does not build a profile of you.
 					</p>
 					<p>
-						The only data recorded per visit is the page URL, the referring URL, your
-						device type, browser, OS, and a one-way-hashed identifier derived from your
-						IP that resets daily. Your raw IP address is never written to disk.
-					</p>
-					<p>
-						For a trial comparing the two, the playground also runs a self-hosted
-						instance of Counterscale on Cloudflare at
-						<a href="https://stats.rlew.io">stats.rlew.io</a>. It does not set cookies
-						either; to tell a first visit that day from a repeat one, it relies on your
+						To tell a first visit that day from a repeat one, it relies on your
 						browser's normal HTTP cache. Per page view it records the page URL, the
 						referring URL and any UTM tags, your country (from Cloudflare; your IP is
 						not stored), your browser's user agent (browser, version, device type), and
 						whether it was a first visit that day.
 					</p>
 					<p>
-						Command-line <code>curl</code> calls to shout.sh do not hit Umami or
-						Counterscale — no JavaScript runs there. Only the web playground is
-						instrumented.
+						Command-line <code>curl</code> calls to shout.sh do not hit Counterscale —
+						no JavaScript runs there. Only the web playground is instrumented.
 					</p>
 					<p>
 						The server counts requests in Cloudflare Workers Analytics Engine. For each
@@ -115,8 +101,8 @@
 					<p>
 						No ads, no remarketing, no affiliate trackers. No Google Analytics, no
 						Facebook Pixel, nothing like that. The only outbound requests the page makes
-						beyond shout.sh itself are to analytics.rlew.io, stats.rlew.io and Google
-						Fonts (for the JetBrains Mono webfont).
+						beyond shout.sh itself are to stats.rlew.io and Google Fonts (for the
+						JetBrains Mono webfont).
 					</p>
 
 					<h2>contact</h2>
