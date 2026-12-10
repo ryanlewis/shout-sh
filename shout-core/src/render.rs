@@ -716,6 +716,10 @@ mod tests {
                         assert_eq!(strip_sgr(&out), strip_sgr(&solid), "{at}");
                         let opens = |s: &str| s.matches("\x1b[41m").count();
                         assert_eq!(opens(&out), opens(&solid), "{at}");
+                        // The background opens after the padding rows, as
+                        // in the solid render, so they stay unpainted.
+                        let before_bg = |s: &str| s.find("\x1b[41m").map(|i| s[..i].to_string());
+                        assert_eq!(before_bg(&out), before_bg(&solid), "{at}");
                         let tail = |s: &str| {
                             let body = s.trim_end_matches('\n');
                             (s.len() - body.len(), body.ends_with(BG_DEFAULT))
