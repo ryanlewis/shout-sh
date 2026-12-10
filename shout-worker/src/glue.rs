@@ -27,7 +27,7 @@ use worker::{
 
 use crate::app::{self, Body, Limit, Reply};
 use crate::event::Event;
-use crate::slots::{self, Call, Slots};
+use crate::slots::{self, Acquired, Call, Slots};
 use crate::stream::{Animation, Step};
 
 /// Analytics Engine binding. Missing in local dev unless configured; every
@@ -190,13 +190,17 @@ async fn acquire_slot(env: &Env, ip: &str, ttl_ms: u64) -> SlotOutcome {
             return SlotOutcome::Held(HeldSlot { stub, id });
         }
     };
-    match resp.status_code() {
-        204 => SlotOutcome::Held(HeldSlot { stub, id }),
-        429 => match resp.text().await.ok().and_then(|t| t.trim().parse().ok()) {
-            Some(secs) => SlotOutcome::Refused(secs),
-            None => SlotOutcome::Open,
-        },
-        code => {
+    let status = resp.status_code();
+    let body = if slots::acquire_has_body(status) {
+        resp.text().await.ok()
+    } else {
+        None
+    };
+    match slots::acquired(status, body.as_deref()) {
+        Acquired::Held => SlotOutcome::Held(HeldSlot { stub, id }),
+        Acquired::Refused(secs) => SlotOutcome::Refused(secs),
+        Acquired::Open => SlotOutcome::Open,
+        Acquired::Unexpected(code) => {
             console_error!("{STREAM_SLOTS_BINDING} acquire answered {code}");
             SlotOutcome::Open
         }

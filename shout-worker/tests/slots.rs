@@ -18,7 +18,8 @@
 use shout_worker::app::rate_limit_key;
 use shout_worker::app::{Body, Limit, Request, handle, plan, too_many_requests};
 use shout_worker::slots::{
-    Call, LEASE_MARGIN_MS, Lease, MAX_STREAMS, RETRY_SLACK_SECS, Slots, lease_ms, object_name,
+    Acquired, Call, LEASE_MARGIN_MS, Lease, MAX_STREAMS, RETRY_SLACK_SECS, Slots, acquire_has_body,
+    acquired, lease_ms, object_name,
 };
 
 const MIN: u64 = 60_000;
@@ -335,4 +336,41 @@ fn invalid_animation_keeps_its_400_when_slots_are_full() {
     let reply = p.reply();
     assert_eq!(reply.status, 400);
     assert_eq!(reply.event.error, "unknown_font");
+}
+
+#[test]
+fn only_a_refusal_has_a_body_to_read() {
+    assert!(acquire_has_body(429));
+    for status in [200, 204, 400, 500, 503] {
+        assert!(!acquire_has_body(status), "{status}");
+    }
+}
+
+#[test]
+fn acquire_answer_204_holds_the_slot() {
+    assert_eq!(acquired(204, None), Acquired::Held);
+}
+
+#[test]
+fn acquire_answer_429_refuses_with_its_seconds() {
+    assert_eq!(acquired(429, Some("17")), Acquired::Refused(17));
+    // The object writes `secs.to_string()`; whitespace around it is fine.
+    assert_eq!(acquired(429, Some(" 5\n")), Acquired::Refused(5));
+    assert_eq!(acquired(429, Some("0")), Acquired::Refused(0));
+}
+
+#[test]
+fn acquire_answer_429_without_seconds_fails_open() {
+    for body in [None, Some(""), Some("soon"), Some("-1"), Some("1.5")] {
+        assert_eq!(acquired(429, body), Acquired::Open, "{body:?}");
+    }
+}
+
+#[test]
+fn acquire_answer_other_status_fails_open_and_is_reported() {
+    for status in [200, 400, 500, 503] {
+        assert_eq!(acquired(status, None), Acquired::Unexpected(status));
+    }
+    // A body on another status changes nothing.
+    assert_eq!(acquired(500, Some("3")), Acquired::Unexpected(500));
 }
