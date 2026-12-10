@@ -11,6 +11,8 @@
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
 
+use std::num::IntErrorKind;
+
 use percent_encoding::percent_decode_str;
 
 use crate::fonts::is_font;
@@ -281,7 +283,7 @@ fn apply_query(query: &str, cfg: &mut RenderConfig) {
             end -= 1;
         }
         let v = &v[..end];
-        // Valueless flags: ?animate, ?once.
+        // Valueless flags: ?animate, ?once, ?spaceless.
         if v.is_empty() {
             match k {
                 "animate" => cfg.animate = true,
@@ -298,48 +300,74 @@ fn apply_query(query: &str, cfg: &mut RenderConfig) {
             "color" => cfg.color = v,
             "preset" => cfg.preset = v,
             "format" => cfg.json = v == "json",
+            "animate" => match parse_bool(&v) {
+                Some(true) => cfg.animate = true,
+                // Rainbow and fire animate by default, so `false` has to
+                // force a static frame rather than just clear the override.
+                Some(false) => {
+                    cfg.animate = false;
+                    cfg.once = true;
+                }
+                None => {}
+            },
+            "once" => {
+                if let Some(b) = parse_bool(&v) {
+                    cfg.once = b;
+                }
+            }
             "fps" => {
-                if let Ok(n) = v.parse::<u32>() {
-                    cfg.fps = clamp_fps(n);
+                if let Some(n) = parse_capped(&v, MAX_FPS) {
+                    cfg.fps = if n == 0 { DEFAULT_FPS } else { n };
                 }
             }
             "timeout" => {
-                if let Ok(n) = v.parse::<u32>() {
-                    cfg.timeout = clamp_timeout(n);
+                if let Some(n) = parse_capped(&v, MAX_TIMEOUT) {
+                    cfg.timeout = if n == 0 { DEFAULT_TIMEOUT } else { n };
                 }
             }
             "spacing" | "letter-spacing" | "letter_spacing" | "ls" => {
-                if let Ok(n) = v.parse::<u16>() {
-                    cfg.letter_spacing = n.min(MAX_LETTER_SPACING);
+                if let Some(n) = parse_capped(&v, MAX_LETTER_SPACING) {
+                    cfg.letter_spacing = n;
                 }
             }
             "padding" | "pad" => {
-                if let Ok(n) = v.parse::<u16>() {
-                    cfg.padding = n.min(MAX_PADDING);
+                if let Some(n) = parse_capped(&v, MAX_PADDING) {
+                    cfg.padding = n;
                 }
             }
             "maxlength" | "max-length" | "max_length" | "ml" => {
-                if let Ok(n) = v.parse::<u16>() {
-                    cfg.max_length = n.min(MAX_MAX_LENGTH);
+                if let Some(n) = parse_capped(&v, MAX_MAX_LENGTH) {
+                    cfg.max_length = n;
                 }
             }
             "bg" | "background" => cfg.background = v,
-            "spaceless" if v != "0" && v != "false" => cfg.padding = 0,
+            // Unrecognised values keep their old meaning (spaceless on).
+            "spaceless" if parse_bool(&v) != Some(false) => cfg.padding = 0,
             _ => {}
         }
     }
 }
 
-fn clamp_fps(n: u32) -> u32 {
-    if n == 0 { DEFAULT_FPS } else { n.min(MAX_FPS) }
+/// `1|true|yes|on` and `0|false|no|off` (already lowercased); anything else is
+/// `None` so the caller leaves the flag as it was.
+fn parse_bool(v: &str) -> Option<bool> {
+    match v {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
 }
 
-fn clamp_timeout(n: u32) -> u32 {
-    if n == 0 {
-        DEFAULT_TIMEOUT
-    } else {
-        n.min(MAX_TIMEOUT)
-    }
+/// Parse a non-negative integer and clamp it to `max`. Values too large for
+/// `u64` clamp too, so `?fps=99999999999` means "as fast as allowed" rather
+/// than falling back to the default. Non-numbers give `None`.
+fn parse_capped<T: Copy + Into<u64> + TryFrom<u64>>(v: &str, max: T) -> Option<T> {
+    let n = match v.parse::<u64>() {
+        Ok(n) => n,
+        Err(e) if *e.kind() == IntErrorKind::PosOverflow => u64::MAX,
+        Err(_) => return None,
+    };
+    T::try_from(n.min(max.into())).ok()
 }
 
 #[cfg(test)]
@@ -878,12 +906,20 @@ mod tests {
     }
 
     #[test]
-    fn query_fps_and_timeout_overflow_bug_pinned() {
-        // Pinned bug, changed by the follow-up fix(core) PR: values past
-        // u32::MAX fail to parse and leave the default instead of the cap.
+    fn query_numeric_overflow_clamps_to_cap() {
+        // Values too big for the integer type clamp like any other
+        // out-of-range value instead of leaving the default.
         let cfg = q("fps=99999999999&timeout=99999999999");
-        assert_eq!(cfg.fps, DEFAULT_FPS);
-        assert_eq!(cfg.timeout, DEFAULT_TIMEOUT);
+        assert_eq!(cfg.fps, MAX_FPS);
+        assert_eq!(cfg.timeout, MAX_TIMEOUT);
+        let huge = "9".repeat(MAX_QUERY_VALUE_LEN);
+        let cfg = q(&format!("fps={huge}&timeout={huge}"));
+        assert_eq!(cfg.fps, MAX_FPS);
+        assert_eq!(cfg.timeout, MAX_TIMEOUT);
+        let cfg = q("ls=70000&pad=70000&ml=70000");
+        assert_eq!(cfg.letter_spacing, MAX_LETTER_SPACING);
+        assert_eq!(cfg.padding, MAX_PADDING);
+        assert_eq!(cfg.max_length, MAX_MAX_LENGTH);
     }
 
     #[test]
@@ -901,10 +937,9 @@ mod tests {
                 DEFAULT_LETTER_SPACING,
                 "{k}"
             );
-            // Past u16::MAX: parse fails, default kept.
             assert_eq!(
                 q(&format!("{k}=70000")).letter_spacing,
-                DEFAULT_LETTER_SPACING,
+                MAX_LETTER_SPACING,
                 "{k}"
             );
         }
@@ -917,7 +952,7 @@ mod tests {
             assert_eq!(q(&format!("{k}=0")).padding, 0, "{k}");
             assert_eq!(q(&format!("{k}=99")).padding, MAX_PADDING, "{k}");
             assert_eq!(q(&format!("{k}=x")).padding, DEFAULT_PADDING, "{k}");
-            assert_eq!(q(&format!("{k}=70000")).padding, DEFAULT_PADDING, "{k}");
+            assert_eq!(q(&format!("{k}=70000")).padding, MAX_PADDING, "{k}");
         }
     }
 
@@ -927,7 +962,7 @@ mod tests {
             assert_eq!(q(&format!("{k}=50")).max_length, 50, "{k}");
             assert_eq!(q(&format!("{k}=999")).max_length, MAX_MAX_LENGTH, "{k}");
             assert_eq!(q(&format!("{k}=x")).max_length, 0, "{k}");
-            assert_eq!(q(&format!("{k}=70000")).max_length, 0, "{k}");
+            assert_eq!(q(&format!("{k}=70000")).max_length, MAX_MAX_LENGTH, "{k}");
         }
     }
 
@@ -944,6 +979,9 @@ mod tests {
         assert_eq!(q("spaceless=").padding, 0);
         assert_eq!(q("spaceless=1").padding, 0);
         assert_eq!(q("spaceless=yes").padding, 0);
+        assert_eq!(q("spaceless=maybe").padding, 0);
+        assert_eq!(q("spaceless=no").padding, DEFAULT_PADDING);
+        assert_eq!(q("spaceless=off").padding, DEFAULT_PADDING);
         assert_eq!(q("spaceless=0").padding, DEFAULT_PADDING);
         assert_eq!(q("spaceless=false").padding, DEFAULT_PADDING);
         assert_eq!(q("spaceless=FALSE").padding, DEFAULT_PADDING);
@@ -953,22 +991,36 @@ mod tests {
     }
 
     #[test]
-    fn query_valued_once_and_animate_bug_pinned() {
-        // Pinned bug, changed by the follow-up fix(core) PR: only the
-        // valueless forms count.
-        for v in ["1", "true", "yes"] {
-            assert!(!q(&format!("once={v}")).once, "once={v}");
-            assert!(!q(&format!("animate={v}")).animate, "animate={v}");
+    fn query_valued_once_and_animate() {
+        for v in ["1", "true", "yes", "on", "TRUE", ""] {
+            assert!(q(&format!("once={v}")).once, "once={v}");
+            assert!(q(&format!("animate={v}")).should_animate(), "animate={v}");
         }
-        assert!(q("once=").once);
-        assert!(q("animate=").animate);
+        for v in ["0", "false", "no", "off", "maybe"] {
+            assert!(!q(&format!("once={v}")).once, "once={v}");
+            assert!(!q(&format!("animate={v}")).should_animate(), "animate={v}");
+        }
     }
 
     #[test]
-    fn query_cannot_unset_path_flags() {
-        let cfg = parse("/rainbow+once+animate/Hi", Some("once=0&animate=false"));
-        assert!(cfg.once);
-        assert!(cfg.animate);
+    fn query_false_unsets_path_flags() {
+        let cfg = parse("/solid+once+animate/Hi", Some("once=0"));
+        assert!(cfg.should_animate());
+        let cfg = parse("/solid+animate/Hi", Some("animate=false"));
+        assert!(!cfg.should_animate());
+        let cfg = parse("/once+animate/Hi", Some("once=no&animate=maybe"));
+        assert!(
+            cfg.should_animate(),
+            "unrecognised value leaves the flag alone"
+        );
+    }
+
+    #[test]
+    fn query_animate_false_stops_default_animation() {
+        for m in ["rainbow", "fire"] {
+            assert!(!parse(&format!("/{m}/Hi"), Some("animate=0")).should_animate());
+            assert!(parse(&format!("/{m}/Hi"), Some("animate=maybe")).should_animate());
+        }
     }
 
     #[test]
