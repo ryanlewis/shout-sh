@@ -36,25 +36,59 @@ impl RenderError {
     }
 }
 
+/// Foreground colour names. Every `*bright` variant but `graybright`, which
+/// cfonts lacks.
+const COLORS: [(&str, Colors); 15] = [
+    ("red", Colors::Red),
+    ("green", Colors::Green),
+    ("blue", Colors::Blue),
+    ("yellow", Colors::Yellow),
+    ("cyan", Colors::Cyan),
+    ("magenta", Colors::Magenta),
+    ("white", Colors::White),
+    ("gray", Colors::Gray),
+    ("redbright", Colors::RedBright),
+    ("greenbright", Colors::GreenBright),
+    ("bluebright", Colors::BlueBright),
+    ("yellowbright", Colors::YellowBright),
+    ("cyanbright", Colors::CyanBright),
+    ("magentabright", Colors::MagentaBright),
+    ("whitebright", Colors::WhiteBright),
+];
+
+/// Background colour names: the foreground names, `black`, and `""` or
+/// `transparent` for none.
+const BG_COLORS: [(&str, BgColors); 18] = [
+    ("", BgColors::Transparent),
+    ("transparent", BgColors::Transparent),
+    ("black", BgColors::Black),
+    ("red", BgColors::Red),
+    ("green", BgColors::Green),
+    ("blue", BgColors::Blue),
+    ("yellow", BgColors::Yellow),
+    ("cyan", BgColors::Cyan),
+    ("magenta", BgColors::Magenta),
+    ("white", BgColors::White),
+    ("gray", BgColors::Gray),
+    ("redbright", BgColors::RedBright),
+    ("greenbright", BgColors::GreenBright),
+    ("bluebright", BgColors::BlueBright),
+    ("yellowbright", BgColors::YellowBright),
+    ("cyanbright", BgColors::CyanBright),
+    ("magentabright", BgColors::MagentaBright),
+    ("whitebright", BgColors::WhiteBright),
+];
+
+/// The value `name` maps to in `table`, matched exactly.
+fn lookup<T: Clone>(table: &[(&str, T)], name: &str) -> Option<T> {
+    table
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v.clone())
+}
+
 fn color_enum(name: &str) -> Option<Colors> {
-    Some(match name {
-        "red" => Colors::Red,
-        "green" => Colors::Green,
-        "blue" => Colors::Blue,
-        "yellow" => Colors::Yellow,
-        "cyan" => Colors::Cyan,
-        "magenta" => Colors::Magenta,
-        "white" => Colors::White,
-        "gray" => Colors::Gray,
-        "redbright" => Colors::RedBright,
-        "greenbright" => Colors::GreenBright,
-        "bluebright" => Colors::BlueBright,
-        "yellowbright" => Colors::YellowBright,
-        "cyanbright" => Colors::CyanBright,
-        "magentabright" => Colors::MagentaBright,
-        "whitebright" => Colors::WhiteBright,
-        _ => return None,
-    })
+    lookup(&COLORS, name)
 }
 
 pub fn is_color(name: &str) -> bool {
@@ -62,26 +96,7 @@ pub fn is_color(name: &str) -> bool {
 }
 
 fn bg_color_enum(name: &str) -> Option<BgColors> {
-    Some(match name {
-        "" | "transparent" => BgColors::Transparent,
-        "black" => BgColors::Black,
-        "red" => BgColors::Red,
-        "green" => BgColors::Green,
-        "blue" => BgColors::Blue,
-        "yellow" => BgColors::Yellow,
-        "cyan" => BgColors::Cyan,
-        "magenta" => BgColors::Magenta,
-        "white" => BgColors::White,
-        "gray" => BgColors::Gray,
-        "redbright" => BgColors::RedBright,
-        "greenbright" => BgColors::GreenBright,
-        "bluebright" => BgColors::BlueBright,
-        "yellowbright" => BgColors::YellowBright,
-        "cyanbright" => BgColors::CyanBright,
-        "magentabright" => BgColors::MagentaBright,
-        "whitebright" => BgColors::WhiteBright,
-        _ => return None,
-    })
+    lookup(&BG_COLORS, name)
 }
 
 pub fn is_bg_color(name: &str) -> bool {
