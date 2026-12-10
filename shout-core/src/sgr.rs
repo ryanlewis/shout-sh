@@ -500,8 +500,10 @@ mod tests {
     }
 
     #[test]
-    fn truncated_truecolor_is_ignored() {
-        // Too few parts for 38;2;R;G;B: each part is then read on its own.
+    fn truncated_extended_colour_leaks_sub_params() {
+        // Too few parts for 38;2;R;G;B: 38 is skipped and each later part
+        // is read as an SGR code of its own, so 0 resets and 31 sets red.
+        assert_eq!(rgbs("\x1b[32m\x1b[38;2;0;31mA"), [Some((170, 0, 0))]);
         assert_eq!(rgbs("\x1b[38;2;1;2mA"), [None]);
         assert_eq!(rgbs("\x1b[31m\x1b[38mA"), [Some((170, 0, 0))]);
         assert_eq!(rgbs("\x1b[31m\x1b[38;5mA"), [Some((170, 0, 0))]);
