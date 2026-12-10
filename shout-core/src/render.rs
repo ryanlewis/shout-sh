@@ -1023,4 +1023,16 @@ mod tests {
         let narrow = sgr::row_count(&render_cells(&cfg(3)).unwrap());
         assert!(narrow > sgr::row_count(&capped), "{narrow} rows");
     }
+
+    #[test]
+    fn bg_names_are_the_color_names_plus_black_and_none() {
+        // A foreground name missing from BG_COLORS would make `bg=` with it
+        // silently transparent.
+        let mut fg: Vec<&str> = COLORS.iter().map(|(n, _)| *n).collect();
+        fg.extend(["", "transparent", "black"]);
+        fg.sort_unstable();
+        let mut bg: Vec<&str> = BG_COLORS.iter().map(|(n, _)| *n).collect();
+        bg.sort_unstable();
+        assert_eq!(fg, bg);
+    }
 }
