@@ -246,6 +246,21 @@ fn rainbow_once_end_to_end() {
 }
 
 #[test]
+fn valued_once_and_animate_queries_over_http() {
+    for q in ["once=1", "once=true", "once=yes"] {
+        let r = get(&format!("/rainbow/party?{q}"));
+        assert!(matches!(r.body, Body::Text(_)), "{q} should be static");
+    }
+    let r = get("/rainbow+once/party?once=0");
+    assert!(matches!(r.body, Body::Stream(_)), "once=0 should stream");
+    let r = get("/rainbow/party?animate=0");
+    assert!(
+        matches!(r.body, Body::Text(_)),
+        "animate=0 should be static"
+    );
+}
+
+#[test]
 fn solid_without_color_is_white() {
     let r = get("/solid/hi");
     assert_eq!(r.status, 200);
