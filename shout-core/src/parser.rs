@@ -766,4 +766,221 @@ mod tests {
     fn preset_does_not_animate_by_default() {
         assert!(!parse("/sunset/Hi", None).should_animate());
     }
+
+    // Characterisation tests for `apply_query` and `parse_directives`. They
+    // pin today's behaviour, quirks included, so refactors can't drift.
+
+    fn q(query: &str) -> RenderConfig {
+        parse("/Hi", Some(query))
+    }
+
+    #[test]
+    fn query_empty_pairs_skipped() {
+        assert_eq!(q("&&fps=20&").fps, 20);
+        assert_eq!(q("&"), text("Hi"));
+    }
+
+    #[test]
+    fn query_unknown_keys_ignored() {
+        assert_eq!(q("nope=1&nope&=x"), text("Hi"));
+    }
+
+    #[test]
+    fn query_empty_value_ignored_for_valued_keys() {
+        assert_eq!(q("font=&color=&fps=&bg="), text("Hi"));
+    }
+
+    #[test]
+    fn query_later_pair_wins() {
+        assert_eq!(q("font=tiny&font=chrome").font, "chrome");
+        assert_eq!(q("fps=5&fps=20").fps, 20);
+    }
+
+    #[test]
+    fn query_keys_are_case_sensitive() {
+        // Current behaviour: upper-case keys are unknown and ignored.
+        assert_eq!(q("FONT=tiny&Once"), text("Hi"));
+    }
+
+    #[test]
+    fn query_values_are_lowercased() {
+        let cfg = q("font=TINY&color=Red&preset=NEON&bg=BLUE&mode=RAINBOW");
+        assert_eq!(cfg.font, "tiny");
+        assert_eq!(cfg.color, "red");
+        assert_eq!(cfg.preset, "neon");
+        assert_eq!(cfg.background, "blue");
+        assert_eq!(cfg.mode, Some(Mode::Rainbow));
+    }
+
+    #[test]
+    fn query_values_are_not_validated_or_decoded() {
+        // Stored as given (lowercased); render rejects unknown names later.
+        let cfg = q("font=nofont&color=red%20&preset=nope");
+        assert_eq!(cfg.font, "nofont");
+        assert_eq!(cfg.color, "red%20");
+        assert_eq!(cfg.preset, "nope");
+    }
+
+    #[test]
+    fn query_value_clipped_on_char_boundary() {
+        // 63 ASCII bytes then a 2-byte char straddling the 64-byte cap: the
+        // clip walks back so the char is dropped whole.
+        let v = "a".repeat(MAX_QUERY_VALUE_LEN - 1) + "é";
+        assert_eq!(q(&format!("font={v}")).font, "a".repeat(63));
+        let v = "a".repeat(MAX_QUERY_VALUE_LEN + 10);
+        assert_eq!(
+            q(&format!("font={v}")).font,
+            "a".repeat(MAX_QUERY_VALUE_LEN)
+        );
+    }
+
+    #[test]
+    fn query_mode_unknown_keeps_path_mode() {
+        assert_eq!(
+            parse("/rainbow/Hi", Some("mode=nope")).mode,
+            Some(Mode::Rainbow)
+        );
+        assert_eq!(q("mode=nope").mode, None);
+        assert_eq!(q("mode=solid").mode, Some(Mode::Solid));
+    }
+
+    #[test]
+    fn query_format_non_json_is_false() {
+        assert!(!q("format=text").json);
+        assert!(q("format=JSON").json);
+        assert!(!q("format=json&format=text").json);
+    }
+
+    #[test]
+    fn query_fps_and_timeout_non_numeric_ignored() {
+        let cfg = q("fps=fast&timeout=-5");
+        assert_eq!(cfg.fps, DEFAULT_FPS);
+        assert_eq!(cfg.timeout, DEFAULT_TIMEOUT);
+        assert_eq!(q("fps=20&fps=abc").fps, 20);
+    }
+
+    #[test]
+    fn query_fps_and_timeout_in_range_kept() {
+        let cfg = q("fps=1&timeout=1");
+        assert_eq!(cfg.fps, 1);
+        assert_eq!(cfg.timeout, 1);
+        let cfg = q(&format!("fps={MAX_FPS}&timeout={MAX_TIMEOUT}"));
+        assert_eq!(cfg.fps, MAX_FPS);
+        assert_eq!(cfg.timeout, MAX_TIMEOUT);
+    }
+
+    #[test]
+    fn query_fps_and_timeout_overflow_fall_back() {
+        // Current behaviour, see fix PR: values past u32::MAX fail to parse
+        // and leave the default instead of clamping to the cap.
+        let cfg = q("fps=99999999999&timeout=99999999999");
+        assert_eq!(cfg.fps, DEFAULT_FPS);
+        assert_eq!(cfg.timeout, DEFAULT_TIMEOUT);
+    }
+
+    #[test]
+    fn query_letter_spacing_aliases() {
+        for k in ["spacing", "letter-spacing", "letter_spacing", "ls"] {
+            assert_eq!(q(&format!("{k}=3")).letter_spacing, 3, "{k}");
+            assert_eq!(q(&format!("{k}=0")).letter_spacing, 0, "{k}");
+            assert_eq!(
+                q(&format!("{k}=99")).letter_spacing,
+                MAX_LETTER_SPACING,
+                "{k}"
+            );
+            assert_eq!(
+                q(&format!("{k}=x")).letter_spacing,
+                DEFAULT_LETTER_SPACING,
+                "{k}"
+            );
+            // Past u16::MAX: parse fails, default kept.
+            assert_eq!(
+                q(&format!("{k}=70000")).letter_spacing,
+                DEFAULT_LETTER_SPACING,
+                "{k}"
+            );
+        }
+    }
+
+    #[test]
+    fn query_padding_aliases() {
+        for k in ["padding", "pad"] {
+            assert_eq!(q(&format!("{k}=5")).padding, 5, "{k}");
+            assert_eq!(q(&format!("{k}=0")).padding, 0, "{k}");
+            assert_eq!(q(&format!("{k}=99")).padding, MAX_PADDING, "{k}");
+            assert_eq!(q(&format!("{k}=x")).padding, DEFAULT_PADDING, "{k}");
+            assert_eq!(q(&format!("{k}=70000")).padding, DEFAULT_PADDING, "{k}");
+        }
+    }
+
+    #[test]
+    fn query_max_length_aliases() {
+        for k in ["maxlength", "max-length", "max_length", "ml"] {
+            assert_eq!(q(&format!("{k}=50")).max_length, 50, "{k}");
+            assert_eq!(q(&format!("{k}=999")).max_length, MAX_MAX_LENGTH, "{k}");
+            assert_eq!(q(&format!("{k}=x")).max_length, 0, "{k}");
+            assert_eq!(q(&format!("{k}=70000")).max_length, 0, "{k}");
+        }
+    }
+
+    #[test]
+    fn query_background_aliases() {
+        for k in ["bg", "background"] {
+            assert_eq!(q(&format!("{k}=red")).background, "red", "{k}");
+        }
+    }
+
+    #[test]
+    fn query_spaceless() {
+        assert_eq!(q("spaceless").padding, 0);
+        assert_eq!(q("spaceless=").padding, 0);
+        assert_eq!(q("spaceless=1").padding, 0);
+        assert_eq!(q("spaceless=yes").padding, 0);
+        assert_eq!(q("spaceless=0").padding, DEFAULT_PADDING);
+        assert_eq!(q("spaceless=false").padding, DEFAULT_PADDING);
+        assert_eq!(q("spaceless=FALSE").padding, DEFAULT_PADDING);
+        // Order matters: a later padding wins over spaceless and vice versa.
+        assert_eq!(q("spaceless&padding=4").padding, 4);
+        assert_eq!(q("padding=4&spaceless").padding, 0);
+    }
+
+    #[test]
+    fn query_valued_once_and_animate_ignored() {
+        // Current behaviour, see fix PR: only the valueless forms count.
+        for v in ["1", "true", "yes"] {
+            assert!(!q(&format!("once={v}")).once, "once={v}");
+            assert!(!q(&format!("animate={v}")).animate, "animate={v}");
+        }
+        assert!(q("once=").once);
+        assert!(q("animate=").animate);
+    }
+
+    #[test]
+    fn query_cannot_unset_path_flags() {
+        let cfg = parse("/rainbow+once+animate/Hi", Some("once=0&animate=false"));
+        assert!(cfg.once);
+        assert!(cfg.animate);
+    }
+
+    #[test]
+    fn spaceless_directive_zeroes_padding() {
+        assert_eq!(
+            parse("/spaceless/Hi", None),
+            RenderConfig {
+                padding: 0,
+                text: "Hi".into(),
+                ..Default::default()
+            }
+        );
+        assert_eq!(parse("/spaceless/Hi", Some("pad=3")).padding, 3);
+    }
+
+    #[test]
+    fn width_directive_changes_nothing_else() {
+        assert_eq!(parse("/w120/Hi", None), text("Hi"));
+        assert_eq!(parse("/W80/Hi", None), text("Hi"));
+        assert_eq!(parse("/w/Hi", None), text("w/Hi"));
+        assert_eq!(parse("/w-1/Hi", None), text("w-1/Hi"));
+        assert_eq!(parse("/w99999999999/Hi", None), text("w99999999999/Hi"));
+    }
 }
