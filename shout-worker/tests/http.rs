@@ -192,6 +192,37 @@ fn fire_once_emits_truecolor_sgr() {
     assert!(text(&r).contains("\x1b[38;2;"), "expected truecolor SGR");
 }
 
+/// The slot-marker colours `render_cells` paints for the shaders to read.
+/// They must never reach a response.
+const SENTINEL_SGR: [&str; 3] = ["38;2;254;0;1m", "38;2;0;254;1m", "38;2;0;1;254m"];
+
+fn assert_no_sentinels(body: &str) {
+    for s in SENTINEL_SGR {
+        assert!(!body.contains(s), "slot sentinel {s:?} in {body:?}");
+    }
+}
+
+#[test]
+fn static_fire_has_no_slot_sentinels() {
+    // block (the default font) has two colour slots.
+    let r = get("/fire+once/hi");
+    assert_eq!(r.status, 200);
+    assert_no_sentinels(text(&r));
+
+    let r = get("/fire/hi?format=json");
+    assert_eq!(r.status, 200);
+    let v: serde_json::Value = serde_json::from_str(text(&r)).unwrap();
+    assert_no_sentinels(v["render"].as_str().unwrap());
+
+    // A browser asking for text gets a static frame, not a stream.
+    let r = handle(&Request {
+        user_agent: Some("Mozilla/5.0"),
+        ..req("/fire/hi")
+    });
+    assert_eq!(r.status, 200);
+    assert_no_sentinels(text(&r));
+}
+
 #[test]
 fn json_format_returns_json() {
     let r = get("/HELLO?format=json");

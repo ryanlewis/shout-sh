@@ -609,6 +609,28 @@ mod tests {
     }
 
     #[test]
+    fn static_fire_is_frame_zero_of_the_fire_shader() {
+        // A static fire render is the first frame of the animation: no slot
+        // sentinel colours reach the output, on multi-slot or one-slot fonts.
+        use crate::shader::Shader;
+        for font in ["3d", "block", "chrome", "tiny"] {
+            let cfg = RenderConfig {
+                font: font.into(),
+                mode: Some(Mode::Fire),
+                ..base("hi")
+            };
+            let out = render_config(&cfg).unwrap();
+            for (r, g, b) in SLOT_SENTINELS {
+                let sgr = format!("\x1b[38;2;{r};{g};{b}m");
+                assert!(!out.contains(&sgr), "{font}: sentinel {sgr:?} in output");
+            }
+            let cells = render_cells(&cfg).unwrap();
+            let fire = Shader::for_mode(Mode::Fire, sgr::row_count(&cells));
+            assert_eq!(out, emit_shaded(&cells, &fire, 0), "{font}");
+        }
+    }
+
+    #[test]
     fn browser_to_sgr_strips_wrapper_and_rewrites_spans() {
         let in_ = "<div style=\"font-family:monospace\"><span style=\"color:#ff00aa\">A█</span><br>\n<span style=\"color:#00aaff\">B</span></div>";
         let got = browser_to_sgr(in_);
