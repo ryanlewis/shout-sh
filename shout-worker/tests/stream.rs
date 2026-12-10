@@ -9,7 +9,10 @@
 //! Stream framing and pacing, driven with a fake clock.
 
 use shout_core::fonts::FONTS;
-use shout_core::parser::{MAX_FPS, MAX_TIMEOUT};
+use shout_core::parser::{MAX_FPS, MAX_TIMEOUT, Mode};
+use shout_core::render::{emit_shaded, render_cells};
+use shout_core::sgr::{self, ansi};
+use shout_core::shader::Shader;
 use shout_worker::app::{Body, CAPPED_HEADER, Reply, Request, handle};
 use shout_worker::stream::{Animation, MAX_BYTES_PER_SEC, MAX_STREAM_BYTES, Step, cap};
 
@@ -179,6 +182,37 @@ fn timeout_zero_clamps_to_default_not_hang() {
     assert_eq!(chunks.len(), 61);
 }
 
+/// Every frame is byte-for-byte the frame `emit_shaded` makes, behind the
+/// clear (frame 0) or the cursor-up (later frames).
+#[test]
+fn frames_match_emit_shaded() {
+    for uri in ["/rainbow/hi", "/fire/shout.sh", "/animate/hi"] {
+        let q = "fps=10&timeout=1";
+        let cfg = shout_core::parser::parse(uri, Some(q));
+        let cells = render_cells(&cfg).unwrap();
+        let rows = sgr::row_count(&cells);
+        let shader = Shader::for_mode(cfg.mode.unwrap_or(Mode::Solid), rows);
+        let chunks = run(animation(get(&format!("{uri}?{q}"))));
+        let (end, frames) = chunks.split_last().unwrap();
+        assert!(end.starts_with(ansi::SGR_RESET), "{uri}");
+        assert_eq!(frames.len(), 10, "{uri}");
+        for (n, got) in frames.iter().enumerate() {
+            let body = emit_shaded(&cells, &shader, n as u64);
+            let want = if n == 0 {
+                format!(
+                    "{}{}{}{body}",
+                    ansi::HIDE_CURSOR,
+                    ansi::CLEAR_SCREEN,
+                    ansi::CURSOR_HOME
+                )
+            } else {
+                format!("\x1b[{rows}A\r{body}")
+            };
+            assert_eq!(got, &want, "{uri} frame {n}");
+        }
+    }
+}
+
 #[test]
 fn late_wakeup_skips_missed_ticks() {
     let mut anim = animation(get("/rainbow/hi?fps=10&timeout=5"));
@@ -340,4 +374,21 @@ fn large_banner_lowers_fps_before_timeout() {
     // 78 s, so the default 60 s timeout stands.
     let r = get(&format!("/rainbow+block/{}", "W".repeat(200)));
     assert_eq!(r.header(CAPPED_HEADER), Some("fps=3; timeout=60"));
+}
+
+#[test]
+fn static_fire_is_the_first_stream_frame() {
+    // `once` renders frame 0 of the stream, plus the trailing newline the
+    // stream leaves for its end.
+    let once = match get("/fire+once/hi").body {
+        Body::Text(s) => s,
+        other => panic!("expected text, got {other:?}"),
+    };
+    let Step::Frame(first) = animation(get("/fire/hi")).step(0) else {
+        panic!("expected the first frame");
+    };
+    let frame = first
+        .strip_prefix("\x1b[?25l\x1b[2J\x1b[H")
+        .expect("stream preamble");
+    assert_eq!(frame, once.trim_end_matches('\n'));
 }
