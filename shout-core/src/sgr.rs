@@ -397,4 +397,170 @@ mod tests {
         assert_eq!(parse("").len(), 0);
         assert_eq!(emit(&[]), "");
     }
+
+    fn rgbs(input: &str) -> Vec<Option<Rgb>> {
+        parse(input).iter().map(|c| c.rgb).collect()
+    }
+
+    fn chars(cells: &[Cell]) -> String {
+        cells.iter().map(|c| c.ch).collect()
+    }
+
+    #[test]
+    fn non_sgr_csi_is_skipped_and_keeps_colour() {
+        let cells = parse("\x1b[31mA\x1b[2KB");
+        assert_eq!(chars(&cells), "AB");
+        assert_eq!(cells[1].rgb, Some((170, 0, 0)));
+        assert_eq!(cells[1].col, 1);
+    }
+
+    #[test]
+    fn unterminated_csi_drops_esc_and_keeps_rest_literal() {
+        let cells = parse("A\x1b[12");
+        assert_eq!(chars(&cells), "A[12");
+        assert_eq!(cells[1].col, 1);
+    }
+
+    #[test]
+    fn esc_without_bracket_is_a_cell() {
+        assert_eq!(chars(&parse("\x1bA")), "\x1bA");
+    }
+
+    #[test]
+    fn empty_params_reset() {
+        assert_eq!(rgbs("\x1b[31mA\x1b[mB"), [Some((170, 0, 0)), None]);
+    }
+
+    #[test]
+    fn sgr_39_resets_mid_sequence() {
+        assert_eq!(rgbs("\x1b[31;39mA"), [None]);
+    }
+
+    #[test]
+    fn non_numeric_param_reads_as_reset() {
+        assert_eq!(rgbs("\x1b[31mA\x1b[?mB"), [Some((170, 0, 0)), None]);
+        assert_eq!(rgbs("\x1b[31;?mA"), [None]);
+    }
+
+    #[test]
+    fn compound_params_apply_in_order() {
+        assert_eq!(rgbs("\x1b[1;31mA"), [Some((170, 0, 0))]);
+        assert_eq!(rgbs("\x1b[31;94mA"), [Some((85, 85, 255))]);
+    }
+
+    #[test]
+    fn ansi16_normal_palette() {
+        let want = [
+            (0, 0, 0),
+            (170, 0, 0),
+            (0, 170, 0),
+            (170, 85, 0),
+            (0, 0, 170),
+            (170, 0, 170),
+            (0, 170, 170),
+            (170, 170, 170),
+        ];
+        for (i, rgb) in want.into_iter().enumerate() {
+            assert_eq!(rgbs(&format!("\x1b[{}mA", 30 + i)), [Some(rgb)], "{i}");
+        }
+    }
+
+    #[test]
+    fn ansi16_bright_palette() {
+        let want = [
+            (85, 85, 85),
+            (255, 85, 85),
+            (85, 255, 85),
+            (255, 255, 85),
+            (85, 85, 255),
+            (255, 85, 255),
+            (85, 255, 255),
+            (255, 255, 255),
+        ];
+        for (i, rgb) in want.into_iter().enumerate() {
+            assert_eq!(rgbs(&format!("\x1b[{}mA", 90 + i)), [Some(rgb)], "{i}");
+        }
+    }
+
+    #[test]
+    fn sgr_outside_fg_ranges_ignored() {
+        for n in [1, 29, 38, 40, 49, 89, 98, 107] {
+            assert_eq!(
+                rgbs(&format!("\x1b[31m\x1b[{n}mA")),
+                [Some((170, 0, 0))],
+                "{n}"
+            );
+        }
+    }
+
+    #[test]
+    fn fg_256_colour_is_ignored_and_consumes_index() {
+        // 38;5;N is skipped whole: the 32 is not read as green.
+        assert_eq!(rgbs("\x1b[31m\x1b[38;5;32mA"), [Some((170, 0, 0))]);
+    }
+
+    #[test]
+    fn truncated_truecolor_is_ignored() {
+        // Too few parts for 38;2;R;G;B: each part is then read on its own.
+        assert_eq!(rgbs("\x1b[38;2;1;2mA"), [None]);
+        assert_eq!(rgbs("\x1b[31m\x1b[38mA"), [Some((170, 0, 0))]);
+        assert_eq!(rgbs("\x1b[31m\x1b[38;5mA"), [Some((170, 0, 0))]);
+    }
+
+    #[test]
+    fn truecolor_bad_channel_reads_as_zero() {
+        assert_eq!(rgbs("\x1b[38;2;?;300;7mA"), [Some((0, 0, 7))]);
+    }
+
+    #[test]
+    fn row_count_is_last_cell_row_plus_one() {
+        assert_eq!(row_count(&[]), 0);
+        assert_eq!(row_count(&parse("a")), 1);
+        assert_eq!(row_count(&parse("\n\na")), 3);
+        // Trailing newlines leave no cells, so their rows are not counted.
+        assert_eq!(row_count(&parse("a\n\n")), 1);
+        assert_eq!(row_count(&parse("\n\n")), 0);
+    }
+
+    #[test]
+    fn emit_keeps_leading_and_inner_blank_rows_drops_trailing() {
+        assert_eq!(emit(&parse("\na\n\nb")), "\na\n\nb");
+        assert_eq!(emit(&parse("a\n\n")), "a");
+    }
+
+    #[test]
+    fn emit_closes_run_before_bare_cell() {
+        let out = emit(&parse("\x1b[31mAB\x1b[39mC\x1b[31mD"));
+        assert_eq!(
+            out,
+            "\x1b[38;2;170;0;0mAB\x1b[39mC\x1b[38;2;170;0;0mD\x1b[39m"
+        );
+    }
+
+    #[test]
+    fn emit_switches_colour_and_closes_each_row() {
+        let out = emit(&parse("\x1b[31mA\x1b[32mB\nC"));
+        assert_eq!(
+            out,
+            "\x1b[38;2;170;0;0mA\x1b[39m\x1b[38;2;0;170;0mB\x1b[39m\n\x1b[38;2;0;170;0mC\x1b[39m"
+        );
+    }
+
+    #[test]
+    fn emit_with_uses_closure_and_appends() {
+        let cells = parse("ab\nc");
+        let mut out = String::from(">");
+        emit_with(&cells, |c| (c.col == 0).then_some((1, 2, 3)), &mut out);
+        assert_eq!(
+            out,
+            ">\x1b[38;2;1;2;3ma\x1b[39mb\n\x1b[38;2;1;2;3mc\x1b[39m"
+        );
+    }
+
+    #[test]
+    fn emit_with_empty_writes_nothing() {
+        let mut out = String::from("x");
+        emit_with(&[], |c| c.rgb, &mut out);
+        assert_eq!(out, "x");
+    }
 }
