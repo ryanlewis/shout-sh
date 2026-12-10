@@ -803,4 +803,202 @@ mod tests {
         check_capacity(&worst, &Identity);
         check_capacity(&[], &Rainbow);
     }
+
+    #[test]
+    fn color_enum_maps_every_name() {
+        let table = [
+            ("red", Colors::Red),
+            ("green", Colors::Green),
+            ("blue", Colors::Blue),
+            ("yellow", Colors::Yellow),
+            ("cyan", Colors::Cyan),
+            ("magenta", Colors::Magenta),
+            ("white", Colors::White),
+            ("gray", Colors::Gray),
+            ("redbright", Colors::RedBright),
+            ("greenbright", Colors::GreenBright),
+            ("bluebright", Colors::BlueBright),
+            ("yellowbright", Colors::YellowBright),
+            ("cyanbright", Colors::CyanBright),
+            ("magentabright", Colors::MagentaBright),
+            ("whitebright", Colors::WhiteBright),
+        ];
+        for (name, want) in table {
+            assert_eq!(color_enum(name), Some(want), "{name}");
+            assert!(is_color(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn color_enum_rejects_other_names() {
+        // `graybright` is not a colour, though the error message suggests
+        // every colour has a `*bright` variant. Background-only names, the
+        // empty name and other casings are not colours either.
+        for name in [
+            "graybright",
+            "black",
+            "transparent",
+            "",
+            "Red",
+            "RED",
+            " red",
+            "red ",
+            "puce",
+        ] {
+            assert_eq!(color_enum(name), None, "{name:?}");
+            assert!(!is_color(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn bg_color_enum_maps_every_name() {
+        let table = [
+            ("", BgColors::Transparent),
+            ("transparent", BgColors::Transparent),
+            ("black", BgColors::Black),
+            ("red", BgColors::Red),
+            ("green", BgColors::Green),
+            ("blue", BgColors::Blue),
+            ("yellow", BgColors::Yellow),
+            ("cyan", BgColors::Cyan),
+            ("magenta", BgColors::Magenta),
+            ("white", BgColors::White),
+            ("gray", BgColors::Gray),
+            ("redbright", BgColors::RedBright),
+            ("greenbright", BgColors::GreenBright),
+            ("bluebright", BgColors::BlueBright),
+            ("yellowbright", BgColors::YellowBright),
+            ("cyanbright", BgColors::CyanBright),
+            ("magentabright", BgColors::MagentaBright),
+            ("whitebright", BgColors::WhiteBright),
+        ];
+        for (name, want) in table {
+            assert_eq!(bg_color_enum(name), Some(want), "{name:?}");
+            assert!(is_bg_color(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn bg_color_enum_rejects_other_names() {
+        for name in ["graybright", "Black", "RED", " red", "puce", "none"] {
+            assert_eq!(bg_color_enum(name), None, "{name:?}");
+            assert!(!is_bg_color(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn graybright_is_an_unknown_color() {
+        for mode in [None, Some(Mode::Solid)] {
+            let cfg = RenderConfig {
+                mode,
+                color: "graybright".into(),
+                ..base("hi")
+            };
+            assert_eq!(check(&cfg), Err(RenderError::UnknownColor), "{mode:?}");
+            assert_eq!(render_config(&cfg), Err(RenderError::UnknownColor));
+        }
+    }
+
+    #[test]
+    fn background_reaches_the_render() {
+        let with_bg = |bg: &str| {
+            render_config(&RenderConfig {
+                background: bg.into(),
+                ..base("hi")
+            })
+            .unwrap()
+        };
+        let plain = with_bg("");
+        assert!(!plain.contains("\x1b[41m"));
+        assert!(with_bg("red").contains("\x1b[41m"));
+        assert_eq!(with_bg("transparent"), plain);
+        // An unknown background renders as transparent, not as an error.
+        assert_eq!(with_bg("puce"), plain);
+    }
+
+    #[test]
+    fn solid_mode_uses_the_named_color() {
+        let solid = RenderConfig {
+            mode: Some(Mode::Solid),
+            color: "red".into(),
+            ..base("hi")
+        };
+        let out = render_config(&solid).unwrap();
+        assert!(out.contains("\x1b[31m"));
+        let bare = RenderConfig {
+            mode: None,
+            ..solid.clone()
+        };
+        assert_eq!(out, render_config(&bare).unwrap());
+    }
+
+    #[test]
+    fn preset_on_three_slot_font_repeats_last_stop() {
+        // chrome has 3 slots and neon 2 stops: the third slot takes the
+        // last stop again, so only the two stop colours appear.
+        let cfg = RenderConfig {
+            font: "chrome".into(),
+            preset: "neon".into(),
+            ..base("hi")
+        };
+        let stops = [Some((255, 0, 234)), Some((0, 234, 255))];
+        let cells = render_cells(&cfg).unwrap();
+        for c in cells.iter().filter(|c| c.ch != ' ') {
+            assert!(stops.contains(&c.rgb), "{c:?}");
+        }
+        for stop in stops {
+            assert!(cells.iter().any(|c| c.rgb == stop), "{stop:?} missing");
+        }
+    }
+
+    #[test]
+    fn browser_gradient_skips_letters_the_font_lacks() {
+        // A letter missing from the font adds nothing to the measured width
+        // and nothing to the render.
+        let with = render_cells(&browser_cfg("h\u{e9}i", "simple", Mode::Fire, "")).unwrap();
+        let without = render_cells(&browser_cfg("hi", "simple", Mode::Fire, "")).unwrap();
+        assert_eq!(layout(&with), layout(&without));
+    }
+
+    #[test]
+    fn browser_gradient_breaks_at_max_length() {
+        let cfg = |max_length| RenderConfig {
+            max_length,
+            ..browser_cfg("abc", "simple", Mode::Fire, "")
+        };
+        let one_line = sgr::row_count(&render_cells(&cfg(0)).unwrap());
+        let wrapped = sgr::row_count(&render_cells(&cfg(1)).unwrap());
+        assert!(wrapped > one_line, "{wrapped} rows vs {one_line}");
+    }
+
+    #[test]
+    fn browser_gradient_measures_before_wrapping() {
+        // The letter-width bound for this line overflows the gradient, but
+        // the gradient cfonts paints skips the leading blank columns and
+        // spans 126, so the banner keeps its single line of 130 columns.
+        let cfg = |text: &str| RenderConfig {
+            letter_spacing: 3,
+            ..browser_cfg(text, "simpleblock", Mode::Solid, "sunset")
+        };
+        let cells = render_cells(&cfg(&"i".repeat(13))).unwrap();
+        let one_letter = render_cells(&cfg("i")).unwrap();
+        assert_eq!(sgr::row_count(&cells), sgr::row_count(&one_letter));
+        let cols = cells.iter().map(|c| c.col + 1).max().unwrap();
+        assert_eq!(cols, 130);
+    }
+
+    #[test]
+    fn browser_gradient_caps_a_wide_max_length() {
+        // A max_length wider than fits is lowered to the fitted letters per
+        // line, so it renders as if no max_length were given.
+        let text = "the quick brown fox jumps over the lazy dog";
+        let cfg = |max_length| RenderConfig {
+            max_length,
+            ..browser_cfg(text, "simple", Mode::Fire, "")
+        };
+        let capped = render_cells(&cfg(60)).unwrap();
+        let cols = capped.iter().map(|c| c.col + 1).max().unwrap();
+        assert!(usize::from(cols) <= GRADIENT_MAX_WIDTH, "{cols} columns");
+        assert_eq!(layout(&capped), layout(&render_cells(&cfg(0)).unwrap()));
+    }
 }
