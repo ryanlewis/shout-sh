@@ -13,7 +13,7 @@ use crate::parser::{Mode, RenderConfig};
 use crate::presets;
 use crate::sanitize::sanitize_ansi;
 use crate::sgr::{self, Cell};
-use crate::shader::{Filter, Rainbow, SLOT_SENTINELS, Shader};
+use crate::shader::{Filter, SLOT_SENTINELS, Shader};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RenderError {
@@ -413,12 +413,18 @@ pub fn emit_shaded<F: Filter>(cells: &[Cell], filter: &F, frame: u64) -> String 
     out
 }
 
+/// Render `cfg` as one static ANSI frame. Shader modes render frame 0 of
+/// their animation, as the stream and the playground do, so no glyph keeps
+/// a slot sentinel colour from `render_raw`.
 pub fn render_config(cfg: &RenderConfig) -> Result<String, RenderError> {
-    if matches!(cfg.mode, Some(Mode::Rainbow)) {
-        let cells = render_cells(cfg)?;
-        return Ok(emit_shaded(&cells, &Rainbow, 0));
+    match cfg.mode {
+        Some(mode @ (Mode::Rainbow | Mode::Fire)) => {
+            let cells = render_cells(cfg)?;
+            let shader = Shader::for_mode(mode, sgr::row_count(&cells));
+            Ok(emit_shaded(&cells, &shader, 0))
+        }
+        None | Some(Mode::Solid) => render_raw(cfg),
     }
-    render_raw(cfg)
 }
 
 pub fn banner() -> String {
