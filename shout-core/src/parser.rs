@@ -300,11 +300,16 @@ fn apply_query(query: &str, cfg: &mut RenderConfig) {
             "color" => cfg.color = v,
             "preset" => cfg.preset = v,
             "format" => cfg.json = v == "json",
-            "animate" => {
-                if let Some(b) = parse_bool(&v) {
-                    cfg.animate = b;
+            "animate" => match parse_bool(&v) {
+                Some(true) => cfg.animate = true,
+                // Rainbow and fire animate by default, so `false` has to
+                // force a static frame rather than just clear the override.
+                Some(false) => {
+                    cfg.animate = false;
+                    cfg.once = true;
                 }
-            }
+                None => {}
+            },
             "once" => {
                 if let Some(b) = parse_bool(&v) {
                     cfg.once = b;
@@ -336,18 +341,19 @@ fn apply_query(query: &str, cfg: &mut RenderConfig) {
                 }
             }
             "bg" | "background" => cfg.background = v,
-            "spaceless" if v != "0" && v != "false" => cfg.padding = 0,
+            // Unrecognised values keep their old meaning (spaceless on).
+            "spaceless" if parse_bool(&v) != Some(false) => cfg.padding = 0,
             _ => {}
         }
     }
 }
 
-/// `1|true|yes` and `0|false|no` (already lowercased); anything else is
+/// `1|true|yes|on` and `0|false|no|off` (already lowercased); anything else is
 /// `None` so the caller leaves the flag as it was.
 fn parse_bool(v: &str) -> Option<bool> {
     match v {
-        "1" | "true" | "yes" => Some(true),
-        "0" | "false" | "no" => Some(false),
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
         _ => None,
     }
 }
@@ -973,6 +979,9 @@ mod tests {
         assert_eq!(q("spaceless=").padding, 0);
         assert_eq!(q("spaceless=1").padding, 0);
         assert_eq!(q("spaceless=yes").padding, 0);
+        assert_eq!(q("spaceless=maybe").padding, 0);
+        assert_eq!(q("spaceless=no").padding, DEFAULT_PADDING);
+        assert_eq!(q("spaceless=off").padding, DEFAULT_PADDING);
         assert_eq!(q("spaceless=0").padding, DEFAULT_PADDING);
         assert_eq!(q("spaceless=false").padding, DEFAULT_PADDING);
         assert_eq!(q("spaceless=FALSE").padding, DEFAULT_PADDING);
@@ -983,24 +992,35 @@ mod tests {
 
     #[test]
     fn query_valued_once_and_animate() {
-        for v in ["1", "true", "yes", "TRUE", ""] {
+        for v in ["1", "true", "yes", "on", "TRUE", ""] {
             assert!(q(&format!("once={v}")).once, "once={v}");
-            assert!(q(&format!("animate={v}")).animate, "animate={v}");
+            assert!(q(&format!("animate={v}")).should_animate(), "animate={v}");
         }
-        for v in ["0", "false", "no", "maybe"] {
+        for v in ["0", "false", "no", "off", "maybe"] {
             assert!(!q(&format!("once={v}")).once, "once={v}");
-            assert!(!q(&format!("animate={v}")).animate, "animate={v}");
+            assert!(!q(&format!("animate={v}")).should_animate(), "animate={v}");
         }
     }
 
     #[test]
     fn query_false_unsets_path_flags() {
-        let cfg = parse("/rainbow+once+animate/Hi", Some("once=0&animate=false"));
-        assert!(!cfg.once);
-        assert!(!cfg.animate);
+        let cfg = parse("/solid+once+animate/Hi", Some("once=0"));
+        assert!(cfg.should_animate());
+        let cfg = parse("/solid+animate/Hi", Some("animate=false"));
+        assert!(!cfg.should_animate());
         let cfg = parse("/once+animate/Hi", Some("once=no&animate=maybe"));
-        assert!(!cfg.once);
-        assert!(cfg.animate, "unrecognised value leaves the flag alone");
+        assert!(
+            cfg.should_animate(),
+            "unrecognised value leaves the flag alone"
+        );
+    }
+
+    #[test]
+    fn query_animate_false_stops_default_animation() {
+        for m in ["rainbow", "fire"] {
+            assert!(!parse(&format!("/{m}/Hi"), Some("animate=0")).should_animate());
+            assert!(parse(&format!("/{m}/Hi"), Some("animate=maybe")).should_animate());
+        }
     }
 
     #[test]
