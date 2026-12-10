@@ -64,6 +64,53 @@ describe('buildPath', () => {
 	it('preset wins over bare color in the URL', () => {
 		expect(buildPath({ ...base, preset: 'ocean', color: 'red' })).toBe('/ocean/HELLO');
 	});
+
+	it('bare color becomes a directive in solid mode when no preset is set', () => {
+		expect(buildPath({ ...base, color: 'red' })).toBe('/red/HELLO');
+	});
+
+	it('bare color is suppressed when mode is fire', () => {
+		expect(buildPath({ ...base, color: 'red', mode: 'fire' })).toBe('/fire/HELLO');
+	});
+
+	it('empty font is treated like the default font', () => {
+		expect(buildPath({ ...base, font: '' })).toBe('/HELLO');
+	});
+
+	it('empty text yields an empty path segment', () => {
+		expect(buildPath({ ...base, text: '' })).toBe('/');
+	});
+
+	it('directives order is font, mode, palette, once', () => {
+		expect(buildPath({ ...base, font: 'tiny', preset: 'mint', once: true })).toBe(
+			'/tiny+mint+once/HELLO',
+		);
+	});
+
+	it('non-default padding adds a query param', () => {
+		expect(buildPath({ ...base, padding: 0 })).toBe('/HELLO?padding=0');
+	});
+
+	it('positive maxLength adds a query param', () => {
+		expect(buildPath({ ...base, maxLength: 12 })).toBe('/HELLO?maxlength=12');
+	});
+
+	it('background adds a query param', () => {
+		expect(buildPath({ ...base, background: 'blue' })).toBe('/HELLO?bg=blue');
+	});
+
+	it('query params keep a fixed order: fps, spacing, padding, maxlength, bg', () => {
+		expect(
+			buildPath({
+				...base,
+				background: 'red',
+				maxLength: 5,
+				padding: 4,
+				letterSpacing: 3,
+				fps: 2,
+			}),
+		).toBe('/HELLO?fps=2&spacing=3&padding=4&maxlength=5&bg=red');
+	});
 });
 
 describe('buildCurl', () => {
