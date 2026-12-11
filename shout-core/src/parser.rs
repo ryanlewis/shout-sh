@@ -269,83 +269,134 @@ fn is_layout(tok: &str) -> bool {
     LAYOUTS.contains(&tok)
 }
 
+/// How a query key changes the config. `Flag` keys also work bare
+/// (`?once`), which reads as `Some(true)`; `Value` keys ignore an empty
+/// value. Values reach the setter lowercased.
+#[derive(Clone, Copy)]
+enum Setter {
+    Flag(fn(&mut RenderConfig, Option<bool>)),
+    Value(fn(&mut RenderConfig, String)),
+}
+
+/// Query keys (with their aliases) and what each one sets. Keys are
+/// case-sensitive.
+const QUERY_KEYS: &[(&[&str], Setter)] = &[
+    (&["font"], Setter::Value(|cfg, v| cfg.font = v)),
+    (
+        &["mode"],
+        Setter::Value(|cfg, v| cfg.mode = Mode::from_token(&v).or(cfg.mode)),
+    ),
+    (&["color"], Setter::Value(|cfg, v| cfg.color = v)),
+    (&["preset"], Setter::Value(|cfg, v| cfg.preset = v)),
+    (&["format"], Setter::Value(|cfg, v| cfg.json = v == "json")),
+    (
+        &["bg", "background"],
+        Setter::Value(|cfg, v| cfg.background = v),
+    ),
+    (
+        &["animate"],
+        Setter::Flag(|cfg, b| match b {
+            Some(true) => cfg.animate = true,
+            // Rainbow and fire animate by default, so `false` has to
+            // force a static frame rather than just clear the override.
+            Some(false) => {
+                cfg.animate = false;
+                cfg.once = true;
+            }
+            None => {}
+        }),
+    ),
+    (
+        &["once"],
+        Setter::Flag(|cfg, b| {
+            if let Some(b) = b {
+                cfg.once = b;
+            }
+        }),
+    ),
+    (
+        &["spaceless"],
+        // Unrecognised values keep their old meaning (spaceless on).
+        Setter::Flag(|cfg, b| {
+            if b != Some(false) {
+                cfg.padding = 0;
+            }
+        }),
+    ),
+    (
+        &["fps"],
+        Setter::Value(|cfg, v| {
+            if let Some(n) = parse_capped(&v, MAX_FPS) {
+                cfg.fps = if n == 0 { DEFAULT_FPS } else { n };
+            }
+        }),
+    ),
+    (
+        &["timeout"],
+        Setter::Value(|cfg, v| {
+            if let Some(n) = parse_capped(&v, MAX_TIMEOUT) {
+                cfg.timeout = if n == 0 { DEFAULT_TIMEOUT } else { n };
+            }
+        }),
+    ),
+    (
+        &["spacing", "letter-spacing", "letter_spacing", "ls"],
+        Setter::Value(|cfg, v| {
+            if let Some(n) = parse_capped(&v, MAX_LETTER_SPACING) {
+                cfg.letter_spacing = n;
+            }
+        }),
+    ),
+    (
+        &["padding", "pad"],
+        Setter::Value(|cfg, v| {
+            if let Some(n) = parse_capped(&v, MAX_PADDING) {
+                cfg.padding = n;
+            }
+        }),
+    ),
+    (
+        &["maxlength", "max-length", "max_length", "ml"],
+        Setter::Value(|cfg, v| {
+            if let Some(n) = parse_capped(&v, MAX_MAX_LENGTH) {
+                cfg.max_length = n;
+            }
+        }),
+    ),
+];
+
+fn query_setter(key: &str) -> Option<Setter> {
+    QUERY_KEYS
+        .iter()
+        .find(|(names, _)| names.contains(&key))
+        .map(|(_, setter)| *setter)
+}
+
 fn apply_query(query: &str, cfg: &mut RenderConfig) {
     for pair in query.split('&').take(MAX_QUERY_PAIRS) {
-        if pair.is_empty() {
-            continue;
-        }
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        // Clip each value before lowercasing/storing so an attacker can't
-        // balloon `font=<megabytes>` into memory through any branch below.
-        // `floor_char_boundary` is unstable — walk back to a UTF-8 boundary.
-        let mut end = v.len().min(MAX_QUERY_VALUE_LEN);
-        while end > 0 && !v.is_char_boundary(end) {
-            end -= 1;
-        }
-        let v = &v[..end];
-        // Valueless flags: ?animate, ?once, ?spaceless.
-        if v.is_empty() {
-            match k {
-                "animate" => cfg.animate = true,
-                "once" => cfg.once = true,
-                "spaceless" => cfg.padding = 0,
-                _ => {}
-            }
+        let Some(setter) = query_setter(k) else {
             continue;
-        }
-        let v = v.to_lowercase();
-        match k {
-            "font" => cfg.font = v,
-            "mode" => cfg.mode = Mode::from_token(&v).or(cfg.mode),
-            "color" => cfg.color = v,
-            "preset" => cfg.preset = v,
-            "format" => cfg.json = v == "json",
-            "animate" => match parse_bool(&v) {
-                Some(true) => cfg.animate = true,
-                // Rainbow and fire animate by default, so `false` has to
-                // force a static frame rather than just clear the override.
-                Some(false) => {
-                    cfg.animate = false;
-                    cfg.once = true;
-                }
-                None => {}
-            },
-            "once" => {
-                if let Some(b) = parse_bool(&v) {
-                    cfg.once = b;
-                }
-            }
-            "fps" => {
-                if let Some(n) = parse_capped(&v, MAX_FPS) {
-                    cfg.fps = if n == 0 { DEFAULT_FPS } else { n };
-                }
-            }
-            "timeout" => {
-                if let Some(n) = parse_capped(&v, MAX_TIMEOUT) {
-                    cfg.timeout = if n == 0 { DEFAULT_TIMEOUT } else { n };
-                }
-            }
-            "spacing" | "letter-spacing" | "letter_spacing" | "ls" => {
-                if let Some(n) = parse_capped(&v, MAX_LETTER_SPACING) {
-                    cfg.letter_spacing = n;
-                }
-            }
-            "padding" | "pad" => {
-                if let Some(n) = parse_capped(&v, MAX_PADDING) {
-                    cfg.padding = n;
-                }
-            }
-            "maxlength" | "max-length" | "max_length" | "ml" => {
-                if let Some(n) = parse_capped(&v, MAX_MAX_LENGTH) {
-                    cfg.max_length = n;
-                }
-            }
-            "bg" | "background" => cfg.background = v,
-            // Unrecognised values keep their old meaning (spaceless on).
-            "spaceless" if parse_bool(&v) != Some(false) => cfg.padding = 0,
-            _ => {}
+        };
+        let v = clip_value(v);
+        match setter {
+            Setter::Flag(set) if v.is_empty() => set(cfg, Some(true)),
+            Setter::Flag(set) => set(cfg, parse_bool(&v.to_lowercase())),
+            Setter::Value(set) if !v.is_empty() => set(cfg, v.to_lowercase()),
+            Setter::Value(_) => {}
         }
     }
+}
+
+/// Clip a value to `MAX_QUERY_VALUE_LEN` bytes before lowercasing/storing
+/// so an attacker can't balloon `font=<megabytes>` into memory.
+/// `floor_char_boundary` is unstable — walk back to a UTF-8 boundary.
+fn clip_value(v: &str) -> &str {
+    let mut end = v.len().min(MAX_QUERY_VALUE_LEN);
+    while end > 0 && !v.is_char_boundary(end) {
+        end -= 1;
+    }
+    &v[..end]
 }
 
 /// `1|true|yes|on` and `0|false|no|off` (already lowercased); anything else is
