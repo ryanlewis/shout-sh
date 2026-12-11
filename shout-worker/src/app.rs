@@ -615,7 +615,7 @@ fn build_help_text() -> String {
     s.push_str("  response header shows the values used.\n\n");
     s.push_str("COLORS\n");
     s.push_str("  red, green, blue, yellow, cyan, magenta, white, gray\n");
-    s.push_str("  `*bright` variants, e.g. `redbright`, `cyanbright`.\n\n");
+    s.push_str("  `*bright` variants of all but gray, e.g. `redbright`, `cyanbright`.\n\n");
     s.push_str("PRESETS\n");
     s.push_str("  curated two-color palettes. multi-color fonts use both layers;\n");
     s.push_str("  single-color fonts keep just the first.\n  ");

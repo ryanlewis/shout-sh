@@ -28,7 +28,7 @@ impl RenderError {
         match self {
             Self::UnknownFont => "font not found. try `curl shout.sh/fonts`.",
             Self::UnknownColor => {
-                "color not found. try `red`, `green`, `blue`, `yellow`, `cyan`, `magenta`, `white`, `gray`, or a `*bright` variant."
+                "color not found. try `red`, `green`, `blue`, `yellow`, `cyan`, `magenta`, `white` or `gray`; all but `gray` also have a `*bright` variant, e.g. `redbright`."
             }
             Self::UnknownPreset => "preset not found. try `curl shout.sh/presets`.",
             Self::EmptyText => "nothing to shout about. type something.",
@@ -975,9 +975,9 @@ mod tests {
 
     #[test]
     fn color_enum_rejects_other_names() {
-        // `graybright` is not a colour, though the error message suggests
-        // every colour has a `*bright` variant. Background-only names, the
-        // empty name and other casings are not colours either.
+        // `graybright` is not a colour: gray has no `*bright` variant.
+        // Background-only names, the empty name and other casings are not
+        // colours either.
         for name in [
             "graybright",
             "black",
@@ -1151,6 +1151,19 @@ mod tests {
         // A max_length narrower than the fitted line is kept.
         let narrow = sgr::row_count(&render_cells(&cfg(3)).unwrap());
         assert!(narrow > sgr::row_count(&capped), "{narrow} rows");
+    }
+
+    #[test]
+    fn unknown_color_message_matches_color_table() {
+        let msg = RenderError::UnknownColor.message();
+        for c in [
+            "red", "green", "blue", "yellow", "cyan", "magenta", "white", "gray",
+        ] {
+            assert!(is_color(c), "{c}");
+            assert!(msg.contains(&format!("`{c}`")), "{c} missing from message");
+            assert_eq!(is_color(&format!("{c}bright")), c != "gray", "{c}bright");
+        }
+        assert!(msg.contains("all but `gray`"), "{msg}");
     }
 
     #[test]

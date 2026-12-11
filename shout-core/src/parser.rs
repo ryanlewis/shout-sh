@@ -218,9 +218,9 @@ fn parse_path(raw: &str, cfg: &mut RenderConfig) {
     }
 }
 
-/// Classification order: font, mode, color, flag, layout, width. Unknown
-/// tokens are ignored when any token matched; otherwise the caller treats
-/// the whole path as text.
+/// Classification order: font, mode, preset, color, flag, layout, width.
+/// Unknown tokens are ignored when any token matched; otherwise the caller
+/// treats the whole path as text.
 fn parse_directives(seg: &str, cfg: &mut RenderConfig) -> bool {
     let mut matched = false;
     for tok_raw in seg.split('+').take(MAX_DIRECTIVE_TOKENS) {

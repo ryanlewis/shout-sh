@@ -23,9 +23,9 @@ everything lives in the url path. the first segment is an optional set of
 $ curl shout.sh/{directives}/{text}
 ```
 
-directives are classified in order: **font**, **mode**, **color**. unknown
-tokens are ignored. if no directive in the first segment matches, the whole
-path is treated as text.
+directives are classified in order: **font**, **mode**, **preset**,
+**color**. unknown tokens are ignored. if no directive in the first segment
+matches, the whole path is treated as text.
 
 ### fonts
 
@@ -52,7 +52,8 @@ $ curl shout.sh/cyanbright/ok
 ```
 
 available: `red`, `green`, `blue`, `yellow`, `cyan`, `magenta`, `white`,
-`gray`, and a `*bright` variant of each.
+`gray`, and a `*bright` variant of each except `gray` (`redbright`,
+`cyanbright`, ...).
 
 ### presets
 
@@ -188,7 +189,8 @@ open-stream cap, put a throwaway `SLOT_KEY_SECRET=...` line there; without
 it the cap is off. `just smoke` passes its own value.
 
 needs rust with the `wasm32-unknown-unknown` target, `wasm-pack`,
-`worker-build` (`cargo install worker-build --version =0.8.6 --locked`),
+`worker-build` (`cargo install worker-build --version =<v> --locked`, with
+`<v>` from `WORKER_BUILD_VERSION` in `.github/workflows/ci.yml`),
 node and pnpm.
 
 the worker lives in `shout-worker/`. routing, parsing and stream framing are
