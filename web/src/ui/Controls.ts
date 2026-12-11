@@ -18,16 +18,38 @@ export function mountControls(opts: ControlsOpts): void {
 	const buttons = Array.from(
 		opts.modeRoot.querySelectorAll<HTMLButtonElement>('button[data-mode]'),
 	);
-	for (const btn of buttons) {
-		btn.addEventListener('click', () => {
-			const mode = btn.getAttribute('data-mode') as Mode | null;
-			if (!mode) return;
-			for (const b of buttons) {
-				b.setAttribute('aria-checked', String(b === btn));
-			}
-			opts.onModeChange(mode);
+	const select = (btn: HTMLButtonElement): void => {
+		const mode = btn.getAttribute('data-mode') as Mode | null;
+		if (!mode) return;
+		for (const b of buttons) {
+			b.setAttribute('aria-checked', String(b === btn));
+			b.setAttribute('tabindex', b === btn ? '0' : '-1');
+		}
+		opts.onModeChange(mode);
+	};
+
+	// Roving tab stop: one Tab reaches the group, on the checked mode (or
+	// the first if none is checked); arrows/Home/End move and select.
+	const checked = buttons.findIndex((b) => b.getAttribute('aria-checked') === 'true');
+	buttons.forEach((btn, idx) => {
+		btn.setAttribute('tabindex', idx === Math.max(0, checked) ? '0' : '-1');
+		btn.addEventListener('click', () => select(btn));
+		btn.addEventListener('keydown', (e) => {
+			const last = buttons.length - 1;
+			let next: number;
+			if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = idx === last ? 0 : idx + 1;
+			else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
+				next = idx === 0 ? last : idx - 1;
+			else if (e.key === 'Home') next = 0;
+			else if (e.key === 'End') next = last;
+			else return;
+			e.preventDefault();
+			const target = buttons[next];
+			if (!target) return;
+			target.focus();
+			select(target);
 		});
-	}
+	});
 
 	opts.onceCheckbox.addEventListener('change', () => {
 		const checked = opts.onceCheckbox.checked;
