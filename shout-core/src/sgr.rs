@@ -99,23 +99,26 @@ fn apply_sgr(params: &str, cur: &mut Option<Rgb>) {
                 *cur = None;
                 k += 1;
             }
-            38 => {
-                // 38;2;R;G;B (truecolor) or 38;5;N (256-color)
-                if let Some(submode) = parts.get(k + 1).and_then(|s| s.parse::<u16>().ok()) {
-                    if submode == 2 && parts.len() >= k + 5 {
-                        let r = parts[k + 2].parse().unwrap_or(0);
-                        let g = parts[k + 3].parse().unwrap_or(0);
-                        let b = parts[k + 4].parse().unwrap_or(0);
-                        *cur = Some((r, g, b));
+            38 | 48 | 58 => {
+                // Extended colour: fg (38), bg (48) or underline (58), as
+                // `;2;R;G;B` (truecolor) or `;5;N` (256-colour). Cells carry
+                // only the fg, but every form consumes its sub-params so
+                // they aren't read as SGR codes of their own. A short or
+                // unknown form takes the rest of the params with it.
+                let submode = parts.get(k + 1).and_then(|s| s.parse::<u16>().ok());
+                match submode {
+                    Some(2) if parts.len() >= k + 5 => {
+                        if n == 38 {
+                            let r = parts[k + 2].parse().unwrap_or(0);
+                            let g = parts[k + 3].parse().unwrap_or(0);
+                            let b = parts[k + 4].parse().unwrap_or(0);
+                            *cur = Some((r, g, b));
+                        }
                         k += 5;
-                        continue;
                     }
-                    if submode == 5 && parts.len() >= k + 3 {
-                        k += 3;
-                        continue;
-                    }
+                    Some(5) if parts.len() >= k + 3 => k += 3,
+                    _ => k = parts.len(),
                 }
-                k += 1;
             }
             30..=37 => {
                 *cur = Some(ansi16_rgb(n - 30, false));
@@ -500,13 +503,43 @@ mod tests {
     }
 
     #[test]
-    fn truncated_extended_colour_leaks_sub_params() {
-        // Too few parts for 38;2;R;G;B: 38 is skipped and each later part
-        // is read as an SGR code of its own, so 0 resets and 31 sets red.
-        assert_eq!(rgbs("\x1b[32m\x1b[38;2;0;31mA"), [Some((170, 0, 0))]);
+    fn truncated_or_unknown_extended_colour_consumes_the_rest() {
+        // Too few parts for the submode, or a submode we don't know: the
+        // rest of the params belong to it, and none is read as its own
+        // SGR code. The current colour is left alone.
+        for seq in [
+            "38;2;0;31",
+            "48;2;0;31",
+            "58;2;0;31",
+            "38;5",
+            "38;3;0;0;31;0",
+            "48;4;0;0;31;0",
+            "38;1;31",
+            "38;;31",
+        ] {
+            assert_eq!(
+                rgbs(&format!("\x1b[32m\x1b[{seq}mA")),
+                [Some((0, 170, 0))],
+                "{seq}"
+            );
+        }
         assert_eq!(rgbs("\x1b[38;2;1;2mA"), [None]);
         assert_eq!(rgbs("\x1b[31m\x1b[38mA"), [Some((170, 0, 0))]);
         assert_eq!(rgbs("\x1b[31m\x1b[38;5mA"), [Some((170, 0, 0))]);
+    }
+
+    #[test]
+    fn bg_and_underline_sub_params_are_not_read_as_fg() {
+        // 48 (background) and 58 (underline) take the same sub-params as
+        // 38. Cells don't carry those colours, and their sub-params must
+        // not leak into the foreground.
+        assert_eq!(rgbs("\x1b[48;2;0;0;31mA"), [None]);
+        assert_eq!(rgbs("\x1b[32m\x1b[48;2;0;0;31mA"), [Some((0, 170, 0))]);
+        assert_eq!(rgbs("\x1b[48;5;31mA"), [None]);
+        assert_eq!(rgbs("\x1b[48;2;1;2;3;31mA"), [Some((170, 0, 0))]);
+        assert_eq!(rgbs("\x1b[48;5;0;38;2;4;5;6mA"), [Some((4, 5, 6))]);
+        assert_eq!(rgbs("\x1b[32m\x1b[58;2;0;0;31mA"), [Some((0, 170, 0))]);
+        assert_eq!(rgbs("\x1b[32m\x1b[58;5;31mA"), [Some((0, 170, 0))]);
     }
 
     #[test]

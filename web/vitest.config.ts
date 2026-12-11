@@ -8,6 +8,12 @@ export default defineConfig({
 	test: {
 		environment: 'happy-dom',
 		include: ['tests/**/*.test.ts'],
+		coverage: {
+			provider: 'v8',
+			include: ['src/**/*.ts'],
+			exclude: ['src/wasm-pkg/**'],
+			reporter: ['text'],
+		},
 	},
 	resolve: {
 		alias: {
