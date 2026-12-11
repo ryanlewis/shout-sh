@@ -72,9 +72,7 @@ describe('main', () => {
 		document.body.innerHTML = '';
 	});
 
-	// Pins current behaviour: aria-busy stays "true" on the frame container after
-	// a load failure, so assistive tech keeps treating it as loading.
-	it('shows a fallback message when the wasm fails to load (aria-busy left set)', async () => {
+	it('shows a fallback message and clears aria-busy when the wasm fails to load', async () => {
 		await boot({ wasm: new Error('boom') });
 		expect(loadWasm).toHaveBeenCalledExactlyOnceWith('/_app/test.wasm');
 		const frame = $('#frame');
@@ -82,7 +80,7 @@ describe('main', () => {
 		expect(frame.textContent).toBe(
 			'playground unavailable (Error: boom)\ntry: curl shout.sh/rainbow/HELLO',
 		);
-		expect(frame.parentElement?.getAttribute('aria-busy')).toBe('true');
+		expect(frame.parentElement?.hasAttribute('aria-busy')).toBe(false);
 		expect($('#font-picker').children).toHaveLength(0);
 	});
 
