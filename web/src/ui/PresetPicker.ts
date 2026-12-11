@@ -33,12 +33,17 @@ export function mountPresetPicker(
 		...PRESETS.map((p) => ({ name: p as PresetName, label: p })),
 	];
 
+	// Roving tab stop starts on the checked chip, or the first if none matches.
+	const tabStop = Math.max(
+		0,
+		entries.findIndex((e) => e.name === initial),
+	);
 	const buttons: HTMLButtonElement[] = entries.map((entry, idx) => {
 		const btn = document.createElement('button');
 		btn.type = 'button';
 		btn.setAttribute('role', 'radio');
 		btn.setAttribute('data-preset', entry.name);
-		btn.setAttribute('tabindex', idx === 0 ? '0' : '-1');
+		btn.setAttribute('tabindex', idx === tabStop ? '0' : '-1');
 		btn.textContent = entry.label;
 		btn.addEventListener('click', () => select(entry.name));
 		btn.addEventListener('keydown', (e) => onKey(e, idx));
