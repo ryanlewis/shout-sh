@@ -100,6 +100,23 @@ describe('PresetPicker', () => {
 		expect(onChange).toHaveBeenCalledExactlyOnceWith('neon');
 	});
 
+	it.each(['altKey', 'ctrlKey', 'metaKey', 'shiftKey'] as const)(
+		'leaves modified arrows alone (%s)',
+		(mod) => {
+			const { chip, checked, onChange } = mount();
+			const before = checked();
+			const e = new KeyboardEvent('keydown', {
+				key: 'ArrowRight',
+				[mod]: true,
+				cancelable: true,
+			});
+			chip('sunset').dispatchEvent(e);
+			expect(e.defaultPrevented).toBe(false);
+			expect(checked()).toEqual(before);
+			expect(onChange).not.toHaveBeenCalled();
+		},
+	);
+
 	it('ignores unrelated keys', () => {
 		const { chip, onChange } = mount();
 		const e = key(chip('neon'), 'a');
