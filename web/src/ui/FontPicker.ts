@@ -54,6 +54,8 @@ export function mountFontPicker(
 	};
 
 	const onKey = (e: KeyboardEvent, idx: number): void => {
+		// Leave modified keys (e.g. Alt+Left = browser Back) to the browser.
+		if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
 		let next: number | null = null;
 		if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (idx + 1) % FONTS.length;
 		else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
