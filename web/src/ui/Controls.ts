@@ -20,7 +20,7 @@ export function mountControls(opts: ControlsOpts): void {
 	);
 	const select = (btn: HTMLButtonElement): void => {
 		const mode = btn.getAttribute('data-mode') as Mode | null;
-		if (!mode) return;
+		if (!mode || btn.getAttribute('aria-checked') === 'true') return;
 		for (const b of buttons) {
 			b.setAttribute('aria-checked', String(b === btn));
 			b.setAttribute('tabindex', b === btn ? '0' : '-1');
@@ -35,6 +35,8 @@ export function mountControls(opts: ControlsOpts): void {
 		btn.setAttribute('tabindex', idx === Math.max(0, checked) ? '0' : '-1');
 		btn.addEventListener('click', () => select(btn));
 		btn.addEventListener('keydown', (e) => {
+			// Leave modified keys (e.g. Alt+Left = browser Back) to the browser.
+			if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
 			const last = buttons.length - 1;
 			let next: number;
 			if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = idx === last ? 0 : idx + 1;

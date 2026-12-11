@@ -112,6 +112,37 @@ describe('Controls', () => {
 		expect(onModeChange).toHaveBeenCalledExactlyOnceWith(to);
 	});
 
+	it.each(['altKey', 'ctrlKey', 'metaKey', 'shiftKey'] as const)(
+		'leaves modified arrows alone (%s)',
+		(mod) => {
+			const { btn, checkedModes, onModeChange } = mount();
+			const e = new KeyboardEvent('keydown', {
+				key: 'ArrowRight',
+				[mod]: true,
+				cancelable: true,
+			});
+			btn('solid').dispatchEvent(e);
+			expect(e.defaultPrevented).toBe(false);
+			expect(checkedModes()).toEqual(['solid']);
+			expect(onModeChange).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		['Home', 'solid'],
+		['End', 'fire'],
+	])('%s on the already-checked %j does not fire onModeChange', (k, mode) => {
+		const { btn, onModeChange } = mount(mode);
+		key(btn(mode), k);
+		expect(onModeChange).not.toHaveBeenCalled();
+	});
+
+	it('clicking the checked mode does not fire onModeChange', () => {
+		const { btn, onModeChange } = mount('rainbow');
+		btn('rainbow').click();
+		expect(onModeChange).not.toHaveBeenCalled();
+	});
+
 	it('ignores unrelated keys', () => {
 		const { btn, onModeChange } = mount();
 		const e = key(btn('solid'), 'a');
