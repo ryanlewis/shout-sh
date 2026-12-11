@@ -140,6 +140,13 @@ describe('PresetPicker', () => {
 		expect(tabbable()).toEqual([]);
 	});
 
+	it('setDisabled(false) falls back to the first chip when the initial preset matches none', () => {
+		const { handle, tabbable } = mount('nope' as PresetName);
+		handle.setDisabled(true);
+		handle.setDisabled(false);
+		expect(tabbable()).toEqual(['']);
+	});
+
 	it('setDisabled(false) restores the tab stop on the current selection', () => {
 		const { root, handle, chip, buttons, tabbable } = mount();
 		chip('matrix').click();
