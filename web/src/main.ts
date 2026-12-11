@@ -48,6 +48,7 @@ async function main(): Promise<void> {
 		wasm = await loadWasm(WASM_URL);
 	} catch (e) {
 		frame.classList.remove('loading');
+		frame.parentElement?.removeAttribute('aria-busy');
 		frame.textContent =
 			`playground unavailable (${String(e)})\n` + `try: curl shout.sh/rainbow/HELLO`;
 		return;
