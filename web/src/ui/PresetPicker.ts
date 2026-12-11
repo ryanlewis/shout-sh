@@ -75,7 +75,9 @@ export function mountPresetPicker(
 			e.preventDefault();
 			return;
 		}
-		if (next !== null) {
+		// Leave modified navigation keys (e.g. Alt+Left = browser Back) to the browser.
+		const modified = e.altKey || e.ctrlKey || e.metaKey || e.shiftKey;
+		if (next !== null && !modified) {
 			e.preventDefault();
 			const target = buttons[next];
 			const entry = entries[next];
@@ -95,13 +97,16 @@ export function mountPresetPicker(
 		setDisabled(disabled) {
 			root.classList.toggle('chips--disabled', disabled);
 			root.setAttribute('aria-disabled', String(disabled));
-			for (const btn of buttons) {
+			// Re-derive the roving tab stop from `current` (first chip if it
+			// matches none) so disable→enable restores keyboard reachability.
+			const stop = Math.max(
+				0,
+				entries.findIndex((e) => e.name === current),
+			);
+			buttons.forEach((btn, idx) => {
 				btn.disabled = disabled;
-				// Re-derive roving tabindex from `current` so disable→enable
-				// restores keyboard reachability on the selected chip.
-				const isSel = btn.getAttribute('data-preset') === current;
-				btn.setAttribute('tabindex', disabled ? '-1' : isSel ? '0' : '-1');
-			}
+				btn.setAttribute('tabindex', !disabled && idx === stop ? '0' : '-1');
+			});
 		},
 	};
 }

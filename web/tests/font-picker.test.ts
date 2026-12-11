@@ -98,6 +98,30 @@ describe('FontPicker', () => {
 		expect(onChange).toHaveBeenCalledExactlyOnceWith('chrome');
 	});
 
+	const MODS = ['altKey', 'ctrlKey', 'metaKey', 'shiftKey'] as const;
+
+	it.each(
+		['ArrowLeft', 'ArrowRight', 'Home', 'End'].flatMap((k) =>
+			MODS.map((mod) => [k, mod] as const),
+		),
+	)('leaves modified %s alone (%s)', (k, mod) => {
+		const { chip, checked, onChange } = mount();
+		const before = checked();
+		const e = new KeyboardEvent('keydown', { key: k, [mod]: true, cancelable: true });
+		chip('shade').dispatchEvent(e);
+		expect(e.defaultPrevented).toBe(false);
+		expect(checked()).toEqual(before);
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
+	it.each(MODS)('modified Enter still selects the focused chip (%s)', (mod) => {
+		const { chip, onChange } = mount();
+		const e = new KeyboardEvent('keydown', { key: 'Enter', [mod]: true, cancelable: true });
+		chip('shade').dispatchEvent(e);
+		expect(e.defaultPrevented).toBe(true);
+		expect(onChange).toHaveBeenCalledExactlyOnceWith('shade');
+	});
+
 	it('ignores unrelated keys', () => {
 		const { chip, onChange } = mount();
 		const e = key(chip('chrome'), 'Tab');

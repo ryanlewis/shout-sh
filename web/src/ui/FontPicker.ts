@@ -66,7 +66,9 @@ export function mountFontPicker(
 			e.preventDefault();
 			return;
 		}
-		if (next !== null) {
+		// Leave modified navigation keys (e.g. Alt+Left = browser Back) to the browser.
+		const modified = e.altKey || e.ctrlKey || e.metaKey || e.shiftKey;
+		if (next !== null && !modified) {
 			e.preventDefault();
 			const target = buttons[next];
 			const name = FONTS[next];

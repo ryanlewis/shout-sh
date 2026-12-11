@@ -100,6 +100,30 @@ describe('PresetPicker', () => {
 		expect(onChange).toHaveBeenCalledExactlyOnceWith('neon');
 	});
 
+	const MODS = ['altKey', 'ctrlKey', 'metaKey', 'shiftKey'] as const;
+
+	it.each(
+		['ArrowLeft', 'ArrowRight', 'Home', 'End'].flatMap((k) =>
+			MODS.map((mod) => [k, mod] as const),
+		),
+	)('leaves modified %s alone (%s)', (k, mod) => {
+		const { chip, checked, onChange } = mount();
+		const before = checked();
+		const e = new KeyboardEvent('keydown', { key: k, [mod]: true, cancelable: true });
+		chip('mono').dispatchEvent(e);
+		expect(e.defaultPrevented).toBe(false);
+		expect(checked()).toEqual(before);
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
+	it.each(MODS)('modified Enter still selects the focused chip (%s)', (mod) => {
+		const { chip, onChange } = mount();
+		const e = new KeyboardEvent('keydown', { key: 'Enter', [mod]: true, cancelable: true });
+		chip('mono').dispatchEvent(e);
+		expect(e.defaultPrevented).toBe(true);
+		expect(onChange).toHaveBeenCalledExactlyOnceWith('mono');
+	});
+
 	it('ignores unrelated keys', () => {
 		const { chip, onChange } = mount();
 		const e = key(chip('neon'), 'a');
@@ -114,6 +138,13 @@ describe('PresetPicker', () => {
 		expect(root.getAttribute('aria-disabled')).toBe('true');
 		expect(buttons.every((b) => b.disabled)).toBe(true);
 		expect(tabbable()).toEqual([]);
+	});
+
+	it('setDisabled(false) falls back to the first chip when the initial preset matches none', () => {
+		const { handle, tabbable } = mount('nope' as PresetName);
+		handle.setDisabled(true);
+		handle.setDisabled(false);
+		expect(tabbable()).toEqual(['']);
 	});
 
 	it('setDisabled(false) restores the tab stop on the current selection', () => {
