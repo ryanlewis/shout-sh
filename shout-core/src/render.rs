@@ -264,7 +264,8 @@ fn render_raw(cfg: &RenderConfig) -> Result<String, RenderError> {
     Ok(pad_vertically(&normalized, cfg.padding))
 }
 
-/// The banner's rows, without colours or a background.
+/// The banner's rows, without colours or a background. `Colors::System` adds
+/// no markup, so a row holds only the columns it draws.
 fn plain_rows(opts: &Options) -> Vec<String> {
     render(Options {
         gradient: Vec::new(),
@@ -797,8 +798,7 @@ mod tests {
 
     #[test]
     fn browser_to_sgr_keeps_glyph_angle_brackets() {
-        // cfonts does not escape glyphs, so a '<' in a letter reaches us raw,
-        // inside a span or between ANSI escapes on the gradient path.
+        // cfonts does not escape glyphs, so a '<' in a letter reaches us raw.
         let in_ =
             "<div style=\"x\"><span style=\"color:#ff0000\">| <</span> >\x1b[39m<br>\n<></div>";
         assert_eq!(
@@ -937,10 +937,10 @@ mod tests {
         assert_eq!(layout(&fire), layout(&rainbow));
     }
 
-    /// The banner above, inside and below the background (all of it in the
-    /// first part without one), without SGR escapes.
-    fn bg_parts(s: &str, open: &str) -> Vec<String> {
-        s.split(open)
+    /// The banner above, inside and below a red background (all of it in
+    /// the first part without one), without SGR escapes.
+    fn bg_parts(s: &str) -> Vec<String> {
+        s.split("\x1b[41m")
             .flat_map(|part| part.split(BG_DEFAULT))
             .map(strip_sgr)
             .collect()
@@ -982,8 +982,8 @@ mod tests {
                         ..cfg.clone()
                     };
                     assert_eq!(
-                        bg_parts(&render_config(&cfg).unwrap(), "\x1b[41m"),
-                        bg_parts(&render_config(&solid).unwrap(), "\x1b[41m"),
+                        bg_parts(&render_config(&cfg).unwrap()),
+                        bg_parts(&render_config(&solid).unwrap()),
                         "{cfg:?}"
                     );
                 }
