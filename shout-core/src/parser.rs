@@ -97,9 +97,8 @@ pub struct RenderConfig {
     pub padding: u16,
     pub background: String,
     /// Internal: when true, render.rs drives cfonts with `Env::Browser` so
-    /// its terminal-width-based wrapping is lifted (cfonts falls back to 80
-    /// cols when there's no tty, which is always the case in wasm). Output
-    /// is normalized back to the SGR format the cell pipeline expects.
+    /// the wrap at 80 columns is lifted. Output is normalized back to the
+    /// SGR format the cell pipeline expects.
     pub browser: bool,
 }
 

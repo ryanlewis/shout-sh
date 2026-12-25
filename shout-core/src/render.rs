@@ -6,12 +6,16 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
+use std::collections::HashMap;
+
 use cfonts::chars::{
     get_first_char_position, get_letter_length, get_letter_space, get_longest_line_len,
+    paint_letter,
 };
-use cfonts::color::get_background_color;
-use cfonts::gradient::{get_multiple_transition_colors, paint_lines};
-use cfonts::{BgColors, Colors, Env, Options, Rgb, render};
+use cfonts::color::{get_background_color, get_foreground_color, hex2rgb};
+use cfonts::font::Font;
+use cfonts::gradient::get_multiple_transition_colors;
+use cfonts::{BgColors, Colors, Env, Options, Rgb};
 
 use crate::fonts::{self, resolve};
 use crate::parser::{Mode, RenderConfig};
@@ -248,33 +252,106 @@ fn render_raw(cfg: &RenderConfig) -> Result<String, RenderError> {
         }
     }
 
-    let normalized = if opts.transition_gradient {
-        if cfg.browser {
-            fit_gradient_width(&mut opts);
-        }
-        sanitize_ansi(&render_gradient(&opts))
-    } else if cfg.browser {
-        browser_to_sgr(&render(opts).text)
+    if cfg.browser && opts.transition_gradient {
+        fit_gradient_width(&mut opts);
+    }
+    let rows = if opts.transition_gradient {
+        gradient_rows(&opts)
     } else {
-        // Belt-and-braces against a future cfonts regression emitting
-        // anything beyond plain SGR. `browser_to_sgr` already constructs
-        // escapes from scratch, so it skips this filter.
-        sanitize_ansi(&render(opts).text)
+        letter_rows(&opts, wrap_width(&opts.env))
     };
-    Ok(pad_vertically(&normalized, cfg.padding))
+    let mut text = rows.join("\n");
+    if cfg.browser {
+        text = spans_to_sgr(&text);
+    } else if opts.background != BgColors::Transparent {
+        let (open, close) = get_background_color(&opts.background);
+        text = format!("{open}\n{text}{close}");
+    }
+    // Belt-and-braces against a future cfonts regression emitting anything
+    // beyond plain SGR.
+    Ok(pad_vertically(&sanitize_ansi(&text), cfg.padding))
 }
 
-/// The banner's rows, without colours or a background. `Colors::System` adds
-/// no markup, so a row holds only the columns it draws.
+/// The columns cfonts wraps at: 80 for a client with no terminal, as in the
+/// Worker, and its fixed limit in `Env::Browser`.
+fn wrap_width(env: &Env) -> usize {
+    match env {
+        Env::Cli => 80,
+        Env::Browser => 0xFFFF,
+    }
+}
+
+/// Lay out and colour the letters of `opts.text` as cfonts' `render` does,
+/// giving its rows before any gradient or background, wrapped at `width`
+/// columns. `render` itself formats the whole output so far for a debug
+/// message on every letter, even with debug off, so its time grows with the
+/// square of the text.
+fn letter_rows(opts: &Options, width: usize) -> Vec<String> {
+    let font = cfonts::font::get(&cfonts::font::load_all_fonts(), opts);
+    let (space, space_len) = letter_space(&font, opts);
+    let space = paint_letter(&space, font.colors, opts);
+    let buffer_len = get_letter_length(&font.buffer, font.lines, opts);
+
+    let add_line = |rows: &mut Vec<String>| {
+        rows.extend((0..opts.line_height).map(|_| String::new()));
+        rows.extend_from_slice(&font.buffer);
+    };
+    let mut rows = font.buffer.clone();
+    let (mut line_len, mut count) = (buffer_len, 0);
+    // Each letter used so far, painted, with its width.
+    let mut letters: HashMap<char, (Vec<String>, usize)> = HashMap::new();
+    for c in opts.text.chars() {
+        if c == '|' {
+            add_line(&mut rows);
+            (line_len, count) = (buffer_len, 0);
+            continue;
+        }
+        // Characters the font lacks are skipped.
+        let Some(glyph) = font.chars.get(&c.to_string().to_uppercase()) else {
+            continue;
+        };
+        let (letter, len) = letters.entry(c).or_insert_with(|| {
+            let len = get_letter_length(glyph, font.colors, opts);
+            (paint_letter(glyph, font.colors, opts), len)
+        });
+        if line_len + space_len + *len > width || (opts.max_length > 0 && count >= opts.max_length)
+        {
+            add_line(&mut rows);
+            (line_len, count) = (buffer_len, 0);
+        }
+        let top = rows.len() - font.lines;
+        for (row, (space, letter)) in rows[top..].iter_mut().zip(space.iter().zip(letter)) {
+            row.push_str(space);
+            row.push_str(letter);
+        }
+        line_len += space_len + *len;
+        count += 1;
+    }
+    rows
+}
+
+/// The blank columns before each letter, unpainted, and how many there are.
+fn letter_space(font: &Font, opts: &Options) -> (Vec<String>, usize) {
+    // Fonts without a letter space of their own get one column less.
+    let spacing = if font.letterspace_size == 0 {
+        opts.letter_spacing.saturating_sub(1)
+    } else {
+        opts.letter_spacing
+    };
+    let space = get_letter_space(&font.letterspace, spacing, opts);
+    let len = get_letter_length(&space, font.colors, opts);
+    (space, len)
+}
+
+/// The banner's rows, without colours. `Colors::System` adds no markup, so a
+/// row holds only the columns it draws.
 fn plain_rows(opts: &Options) -> Vec<String> {
-    render(Options {
+    let opts = Options {
         gradient: Vec::new(),
-        transition_gradient: false,
         colors: vec![Colors::System],
-        background: BgColors::Transparent,
         ..opts.clone()
-    })
-    .vec
+    };
+    letter_rows(&opts, wrap_width(&opts.env))
 }
 
 /// The first column a gradient over `rows` paints and the number of columns
@@ -285,27 +362,30 @@ fn gradient_span(rows: &[String], opts: &Options) -> (usize, usize) {
     (first, longest.saturating_sub(first))
 }
 
-/// Render a transition gradient as cfonts' `render` does, in its `Env::Cli`
-/// format, but leave empty rows (a blank line of text, or the gap between
-/// lines) unpainted. cfonts 1.3.0 slices every letter row at the gradient's
-/// first column, so an empty row panics unless that column is 0.
-fn render_gradient(opts: &Options) -> String {
+/// The banner's rows painted with a transition gradient as cfonts' `render`
+/// paints them. cfonts 1.3.0 itself slices every letter row at the gradient's
+/// first column, so an empty row (a blank line of text) panics there unless
+/// that column is 0. Here an empty row stays empty.
+fn gradient_rows(opts: &Options) -> Vec<String> {
     let rows = plain_rows(opts);
     let (first, width) = gradient_span(&rows, opts);
-    let colors = get_multiple_transition_colors(&opts.gradient, width, opts);
-    let painted: Vec<String> = rows
-        .iter()
-        .map(|row| match row.as_str() {
-            "" => String::new(),
-            _ => paint_lines(std::slice::from_ref(row), &colors, first, opts).concat(),
+    let columns: Vec<(String, String)> =
+        get_multiple_transition_colors(&opts.gradient, width, opts)
+            .iter()
+            .map(|hex| get_foreground_color(&Colors::Rgb(hex2rgb(hex, opts))))
+            .collect();
+    rows.iter()
+        .map(|row| {
+            // Every column up to `first` is blank.
+            let mut painted: String = row.chars().take(first).collect();
+            for (c, (open, close)) in row.chars().skip(first).zip(&columns) {
+                painted.push_str(open);
+                painted.push(c);
+                painted.push_str(close);
+            }
+            painted
         })
-        .collect();
-    let text = painted.join("\n");
-    if opts.background == BgColors::Transparent || opts.env == Env::Browser {
-        return text;
-    }
-    let (open, close) = get_background_color(&opts.background);
-    format!("{open}\n{text}{close}")
+        .collect()
 }
 
 /// Width, in columns, that wrapped gradient lines are fitted to. cfonts
@@ -335,19 +415,8 @@ fn gradient_overflows(width: usize, stops: usize) -> bool {
 /// `GRADIENT_MAX_WIDTH`. Every banner cfonts paints correctly keeps its
 /// layout.
 fn fit_gradient_width(opts: &mut Options) {
-    // Letter and spacing widths, measured as cfonts' render() does.
-    let fonts = cfonts::font::load_all_fonts();
-    let font = cfonts::font::get(&fonts, opts);
-    let spacing = if font.letterspace_size == 0 && opts.letter_spacing > 0 {
-        opts.letter_spacing - 1
-    } else {
-        opts.letter_spacing
-    };
-    let space = get_letter_length(
-        &get_letter_space(&font.letterspace, spacing, opts),
-        font.colors,
-        opts,
-    );
+    let font = cfonts::font::get(&cfonts::font::load_all_fonts(), opts);
+    let (_, space) = letter_space(&font, opts);
     let buffer = get_letter_length(&font.buffer, font.lines, opts);
 
     // Lay the letters out the way cfonts' render() breaks lines (on `|` and
@@ -390,18 +459,11 @@ fn fit_gradient_width(opts: &mut Options) {
     };
 }
 
-/// Convert cfonts `Env::Browser` output into the SGR-bearing text our cell
-/// pipeline expects. Browser output wraps everything in a `<div>…</div>`,
-/// separates rows with `<br>\n`, and colors letters via
-/// `<span style="color:#rrggbb">…</span>`. We strip the wrapper, remove the
-/// `<br>` markers, and rewrite the spans as truecolor SGR escapes. Glyph
-/// characters are not escaped, so only those exact tags are markup. This lets
-/// us opt into `Env::Browser`'s 0xFFFF wrap width without adopting its HTML
-/// output format.
-fn browser_to_sgr(s: &str) -> String {
-    let after_open = s.split_once('>').map(|(_, rest)| rest).unwrap_or(s);
-    let body = after_open.strip_suffix("</div>").unwrap_or(after_open);
-
+/// Convert letters painted for `Env::Browser` into the SGR-bearing text our
+/// cell pipeline expects, by rewriting `<span style="color:#rrggbb">…</span>`
+/// as truecolor SGR escapes. Glyph characters are not escaped, so only those
+/// exact tags are markup.
+fn spans_to_sgr(body: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
@@ -419,9 +481,6 @@ fn browser_to_sgr(s: &str) -> String {
             rest = after;
         } else if let Some(after) = rest.strip_prefix("</span>") {
             out.push_str("\x1b[39m");
-            rest = after;
-        } else if let Some(after) = rest.strip_prefix("<br>") {
-            // The row break after `<br>` is carried by the following '\n'.
             rest = after;
         } else {
             // cfonts does not escape glyph characters, and `simple` and
@@ -534,6 +593,8 @@ pub fn banner() -> String {
 
 #[cfg(test)]
 mod tests {
+    use cfonts::render;
+
     use super::*;
 
     fn base(text: &str) -> RenderConfig {
@@ -787,22 +848,20 @@ mod tests {
     }
 
     #[test]
-    fn browser_to_sgr_strips_wrapper_and_rewrites_spans() {
-        let in_ = "<div style=\"font-family:monospace\"><span style=\"color:#ff00aa\">A█</span><br>\n<span style=\"color:#00aaff\">B</span></div>";
-        let got = browser_to_sgr(in_);
+    fn spans_to_sgr_rewrites_spans() {
+        let in_ = "<span style=\"color:#ff00aa\">A█</span>\n<span style=\"color:#00aaff\">B</span>";
         assert_eq!(
-            got,
+            spans_to_sgr(in_),
             "\x1b[38;2;255;0;170mA█\x1b[39m\n\x1b[38;2;0;170;255mB\x1b[39m"
         );
     }
 
     #[test]
-    fn browser_to_sgr_keeps_glyph_angle_brackets() {
+    fn spans_to_sgr_keeps_glyph_angle_brackets() {
         // cfonts does not escape glyphs, so a '<' in a letter reaches us raw.
-        let in_ =
-            "<div style=\"x\"><span style=\"color:#ff0000\">| <</span> >\x1b[39m<br>\n<></div>";
+        let in_ = "<span style=\"color:#ff0000\">| <</span> >\x1b[39m\n<>";
         assert_eq!(
-            browser_to_sgr(in_),
+            spans_to_sgr(in_),
             "\x1b[38;2;255;0;0m| <\x1b[39m >\x1b[39m\n<>"
         );
     }
@@ -811,8 +870,8 @@ mod tests {
     fn browser_render_keeps_glyph_angle_brackets() {
         // `simple` and `simple3d` draw these letters with '<'. Env::Cli
         // output carries no HTML, so it shows where every glyph belongs.
-        // Env::Cli wraps at the width of the terminal running the tests, so
-        // render one letter at a time to keep it on one line.
+        // Env::Cli wraps at 80 columns, so render one letter at a time to
+        // keep it on one line.
         let letters = [("simple", "$kx"), ("simple3d", "&38kx")]
             .into_iter()
             .flat_map(|(font, text)| text.chars().map(move |c| (font, c)));
@@ -866,9 +925,7 @@ mod tests {
             lines <= 6,
             "expected <=6 line breaks (one banner), got {lines} in {out:?}"
         );
-        // The Env::Browser wrapper div must have been scrubbed.
-        assert!(!out.contains("<div"), "div wrapper leaked: {out:?}");
-        assert!(!out.contains("<br>"), "<br> leaked: {out:?}");
+        assert!(!out.contains("<span"), "span leaked: {out:?}");
     }
 
     #[test]
@@ -993,28 +1050,131 @@ mod tests {
         }
     }
 
+    /// The width cfonts wraps `Env::Cli` at here. It asks the terminal the
+    /// tests run in, if there is one.
+    fn cfonts_width() -> usize {
+        let rows = render(Options {
+            text: "i".repeat(1000),
+            font: cfonts::Fonts::FontConsole,
+            letter_spacing: 0,
+            spaceless: true,
+            ..Options::default()
+        });
+        rows.vec[0].len()
+    }
+
+    #[test]
+    fn letter_rows_match_cfonts() {
+        let cli_width = cfonts_width();
+        let slots = SLOT_SENTINELS.map(|(r, g, b)| Colors::Rgb(Rgb::Val(r, g, b)));
+        let colors = [vec![Colors::System], vec![Colors::Red], slots.to_vec()];
+        let texts = [
+            "Hi",
+            "|A||b|",
+            // Unknown characters, and uppercase forms of several letters or
+            // of another script.
+            "\u{e9}A\u{65e5}|\u{df} \u{149}\u{fb01}\u{17f}\u{131}",
+            "the quick brown fox jumps",
+        ];
+        for font in fonts::FONTS {
+            for (env, width) in [(Env::Cli, cli_width), (Env::Browser, 0xFFFF)] {
+                for (letter_spacing, max_length) in
+                    [(0, 0), (1, 0), (2, 3), (10, 1), (3, 200), (0, 2)]
+                {
+                    for (colors, text) in colors.iter().flat_map(|c| texts.map(|t| (c, t))) {
+                        let opts = Options {
+                            text: text.into(),
+                            font: resolve(font).unwrap(),
+                            letter_spacing,
+                            max_length,
+                            spaceless: true,
+                            colors: colors.clone(),
+                            env: env.clone(),
+                            ..Options::default()
+                        };
+                        assert_eq!(
+                            letter_rows(&opts, width),
+                            render(opts.clone()).vec,
+                            "{opts:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn letter_rows_wrap_where_cfonts_does() {
+        // `console` letters are one column wide, so some of these lines end
+        // exactly at the limit. `3d` starts each line with a buffer.
+        let width = cfonts_width();
+        for (font, columns) in [("console", 1), ("tiny", 4), ("3d", 12)] {
+            for letter_spacing in 0..6 {
+                let opts = Options {
+                    text: "a".repeat(2 * width / columns),
+                    font: resolve(font).unwrap(),
+                    letter_spacing,
+                    spaceless: true,
+                    ..Options::default()
+                };
+                let rows = letter_rows(&opts, width);
+                assert_eq!(rows, render(opts).vec, "{font} {letter_spacing}");
+            }
+        }
+    }
+
+    #[test]
+    fn cli_wraps_at_80_columns() {
+        // Whatever the terminal, as the Worker has none.
+        let cfg = RenderConfig {
+            font: "console".into(),
+            padding: 0,
+            ..base(&"a".repeat(81))
+        };
+        assert_eq!(
+            render_config(&cfg).unwrap(),
+            format!("{}\n\na", "a".repeat(80))
+        );
+    }
+
+    #[test]
+    fn background_matches_cfonts() {
+        for text in ["hi", "|h||i|"] {
+            let cfg = RenderConfig {
+                color: "blue".into(),
+                background: "red".into(),
+                padding: 0,
+                ..base(text)
+            };
+            let opts = Options {
+                text: text.into(),
+                colors: vec![Colors::Blue],
+                background: BgColors::Red,
+                spaceless: true,
+                ..Options::default()
+            };
+            assert_eq!(render_config(&cfg).unwrap(), render(opts).text, "{text}");
+        }
+    }
+
     #[test]
     fn gradient_without_blank_lines_matches_cfonts() {
         // Pins the gradient's first column and width to cfonts' own.
         for font in ["tiny", "simple", "simpleblock", "simple3d", "console"] {
-            for background in [BgColors::Transparent, BgColors::Red] {
-                for text in ["Hi", "A|Bib", "  A|   B"] {
-                    let opts = Options {
-                        text: text.into(),
-                        font: resolve(font).unwrap(),
-                        gradient: vec!["#ff0000".into(), "#ff9900".into(), "#ffff00".into()],
-                        transition_gradient: true,
-                        spaceless: true,
-                        background: background.clone(),
-                        env: Env::Cli,
-                        ..Options::default()
-                    };
-                    assert_eq!(
-                        render_gradient(&opts),
-                        render(opts.clone()).text,
-                        "{font} {background:?} {text}"
-                    );
-                }
+            for text in ["Hi", "A|Bib", "  A|   B"] {
+                let opts = Options {
+                    text: text.into(),
+                    font: resolve(font).unwrap(),
+                    gradient: vec!["#ff0000".into(), "#ff9900".into(), "#ffff00".into()],
+                    transition_gradient: true,
+                    spaceless: true,
+                    ..Options::default()
+                };
+                assert_eq!(
+                    gradient_rows(&opts),
+                    render(opts.clone()).vec,
+                    "{font} {text}"
+                );
             }
         }
     }
