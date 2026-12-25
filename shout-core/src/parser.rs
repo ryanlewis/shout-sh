@@ -153,10 +153,7 @@ pub fn parse(path: &str, query: Option<&str>) -> RenderConfig {
         let q = truncate_chars(q, MAX_URL_LEN);
         apply_query(&q, &mut cfg);
     }
-    cfg.text = sanitize_text(&cfg.text);
-    if cfg.text.chars().count() > MAX_TEXT_LEN {
-        cfg.text = cfg.text.chars().take(MAX_TEXT_LEN).collect();
-    }
+    cfg.text = clean_text(&cfg.text);
     cfg
 }
 
@@ -165,6 +162,12 @@ fn truncate_chars(s: &str, max: usize) -> String {
         return s.to_string();
     }
     s.chars().take(max).collect()
+}
+
+/// Everything `parse` does to decoded banner text. The playground preview
+/// calls this too, so that it shows what its curl line prints.
+pub fn clean_text(s: &str) -> String {
+    truncate_chars(&sanitize_text(s), MAX_TEXT_LEN)
 }
 
 /// Drop ASCII control characters (incl. ESC) and unicode bidi-override

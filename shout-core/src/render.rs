@@ -6,6 +6,11 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
+use cfonts::chars::{
+    get_first_char_position, get_letter_length, get_letter_space, get_longest_line_len,
+};
+use cfonts::color::get_background_color;
+use cfonts::gradient::{get_multiple_transition_colors, paint_lines};
 use cfonts::{BgColors, Colors, Env, Options, Rgb, render};
 
 use crate::fonts::{self, resolve};
@@ -243,20 +248,64 @@ fn render_raw(cfg: &RenderConfig) -> Result<String, RenderError> {
         }
     }
 
-    if cfg.browser && opts.transition_gradient {
-        fit_gradient_width(&mut opts);
-    }
-
-    let raw = render(opts).text;
-    let normalized = if cfg.browser {
-        browser_to_sgr(&raw)
+    let normalized = if opts.transition_gradient {
+        if cfg.browser {
+            fit_gradient_width(&mut opts);
+        }
+        sanitize_ansi(&render_gradient(&opts))
+    } else if cfg.browser {
+        browser_to_sgr(&render(opts).text)
     } else {
         // Belt-and-braces against a future cfonts regression emitting
         // anything beyond plain SGR. `browser_to_sgr` already constructs
         // escapes from scratch, so it skips this filter.
-        sanitize_ansi(&raw)
+        sanitize_ansi(&render(opts).text)
     };
     Ok(pad_vertically(&normalized, cfg.padding))
+}
+
+/// The banner's rows, without colours or a background. `Colors::System` adds
+/// no markup, so a row holds only the columns it draws.
+fn plain_rows(opts: &Options) -> Vec<String> {
+    render(Options {
+        gradient: Vec::new(),
+        transition_gradient: false,
+        colors: vec![Colors::System],
+        background: BgColors::Transparent,
+        ..opts.clone()
+    })
+    .vec
+}
+
+/// The first column a gradient over `rows` paints and the number of columns
+/// it spans, measured as cfonts' `gradient::add_gradient_colors` does.
+fn gradient_span(rows: &[String], opts: &Options) -> (usize, usize) {
+    let first = get_first_char_position(rows, opts);
+    let longest = get_longest_line_len(rows, rows.len(), opts);
+    (first, longest.saturating_sub(first))
+}
+
+/// Render a transition gradient as cfonts' `render` does, in its `Env::Cli`
+/// format, but leave empty rows (a blank line of text, or the gap between
+/// lines) unpainted. cfonts 1.3.0 slices every letter row at the gradient's
+/// first column, so an empty row panics unless that column is 0.
+fn render_gradient(opts: &Options) -> String {
+    let rows = plain_rows(opts);
+    let (first, width) = gradient_span(&rows, opts);
+    let colors = get_multiple_transition_colors(&opts.gradient, width, opts);
+    let painted: Vec<String> = rows
+        .iter()
+        .map(|row| match row.as_str() {
+            "" => String::new(),
+            _ => paint_lines(std::slice::from_ref(row), &colors, first, opts).concat(),
+        })
+        .collect();
+    let text = painted.join("\n");
+    if opts.background == BgColors::Transparent || opts.env == Env::Browser {
+        return text;
+    }
+    let (open, close) = get_background_color(&opts.background);
+    format!("{open}\n{text}{close}")
 }
 
 /// Width, in columns, that wrapped gradient lines are fitted to. cfonts
@@ -286,10 +335,6 @@ fn gradient_overflows(width: usize, stops: usize) -> bool {
 /// `GRADIENT_MAX_WIDTH`. Every banner cfonts paints correctly keeps its
 /// layout.
 fn fit_gradient_width(opts: &mut Options) {
-    use cfonts::chars::{
-        get_first_char_position, get_letter_length, get_letter_space, get_longest_line_len,
-    };
-
     // Letter and spacing widths, measured as cfonts' render() does.
     let fonts = cfonts::font::load_all_fonts();
     let font = cfonts::font::get(&fonts, opts);
@@ -331,19 +376,8 @@ fn fit_gradient_width(opts: &mut Options) {
     if !gradient_overflows(longest, stops) {
         return;
     }
-    // The bound is too wide: measure the rows cfonts would paint, the way
-    // `gradient::add_gradient_colors` does. Without a gradient, cfonts
-    // paints letters in `colors`, which in `Env::Browser` adds `<span>`
-    // markup to the rows, so measure them uncoloured.
-    let rows = render(Options {
-        gradient: Vec::new(),
-        transition_gradient: false,
-        colors: vec![Colors::System],
-        ..opts.clone()
-    })
-    .vec;
-    let width = get_longest_line_len(&rows, rows.len(), opts)
-        .saturating_sub(get_first_char_position(&rows, opts));
+    // The bound is too wide: measure the rows the gradient would paint.
+    let (_, width) = gradient_span(&plain_rows(opts), opts);
     if !gradient_overflows(width, stops) {
         return;
     }
@@ -764,8 +798,7 @@ mod tests {
 
     #[test]
     fn browser_to_sgr_keeps_glyph_angle_brackets() {
-        // cfonts does not escape glyphs, so a '<' in a letter reaches us raw,
-        // inside a span or between ANSI escapes on the gradient path.
+        // cfonts does not escape glyphs, so a '<' in a letter reaches us raw.
         let in_ =
             "<div style=\"x\"><span style=\"color:#ff0000\">| <</span> >\x1b[39m<br>\n<></div>";
         assert_eq!(
@@ -902,6 +935,114 @@ mod tests {
         let fire = render_cells(&browser_cfg(text, "simple", Mode::Fire, "")).unwrap();
         let rainbow = render_cells(&browser_cfg(text, "simple", Mode::Rainbow, "")).unwrap();
         assert_eq!(layout(&fire), layout(&rainbow));
+    }
+
+    /// The banner above, inside and below a red background (all of it in
+    /// the first part without one), without SGR escapes.
+    fn bg_parts(s: &str) -> Vec<String> {
+        s.split("\x1b[41m")
+            .flat_map(|part| part.split(BG_DEFAULT))
+            .map(strip_sgr)
+            .collect()
+    }
+
+    #[test]
+    fn gradient_with_a_blank_line_keeps_the_solid_layout() {
+        // cfonts panics on an empty row when every letter row starts with a
+        // blank column, as most of these do on a one-slot gradient.
+        let texts = [
+            "A|", "A||B", "A|||B||", "|A", "||A|", "  A||  B", "   |", " | ", "A|\u{e9}",
+            "\u{e9}|A",
+        ];
+        for font in ["tiny", "simple", "simpleblock", "simple3d", "console"] {
+            for (mode, preset, bg) in [
+                // No fire with a background: `reframe` drops trailing blank
+                // rows there, as it does for rainbow.
+                (Mode::Fire, "", ""),
+                (Mode::Solid, "sunset", ""),
+                (Mode::Solid, "sunset", "red"),
+            ] {
+                for (text, letter_spacing, max_length, browser) in texts
+                    .iter()
+                    .flat_map(|t| [0, 1, 2, 10].map(|ls| (t, ls)))
+                    .flat_map(|(t, ls)| [0, 1].map(|ml| (t, ls, ml)))
+                    .flat_map(|(t, ls, ml)| [false, true].map(|b| (*t, ls, ml, b)))
+                {
+                    let cfg = RenderConfig {
+                        font: font.into(),
+                        mode: Some(mode),
+                        preset: preset.into(),
+                        background: bg.into(),
+                        letter_spacing,
+                        max_length,
+                        browser,
+                        ..base(text)
+                    };
+                    let solid = RenderConfig {
+                        mode: Some(Mode::Solid),
+                        preset: String::new(),
+                        ..cfg.clone()
+                    };
+                    assert_eq!(
+                        bg_parts(&render_config(&cfg).unwrap()),
+                        bg_parts(&render_config(&solid).unwrap()),
+                        "{cfg:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_without_blank_lines_matches_cfonts() {
+        // Pins the gradient's first column and width to cfonts' own.
+        for font in ["tiny", "simple", "simpleblock", "simple3d", "console"] {
+            for background in [BgColors::Transparent, BgColors::Red] {
+                for text in ["Hi", "A|Bib", "  A|   B"] {
+                    let opts = Options {
+                        text: text.into(),
+                        font: resolve(font).unwrap(),
+                        gradient: vec!["#ff0000".into(), "#ff9900".into(), "#ffff00".into()],
+                        transition_gradient: true,
+                        spaceless: true,
+                        background: background.clone(),
+                        env: Env::Cli,
+                        ..Options::default()
+                    };
+                    assert_eq!(
+                        render_gradient(&opts),
+                        render(opts.clone()).text,
+                        "{font} {background:?} {text}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn blank_line_leaves_the_gradient_on_the_letters() {
+        // The blank line must not move the gradient's first column: the
+        // letters keep the colours they have without it.
+        for text in ["A|B", "  A|  B"] {
+            for (mode, preset) in [(Mode::Fire, ""), (Mode::Solid, "sunset")] {
+                let painted_rows = |text: &str| -> Vec<String> {
+                    let cfg = RenderConfig {
+                        font: "tiny".into(),
+                        mode: Some(mode),
+                        preset: preset.into(),
+                        ..base(text)
+                    };
+                    let raw = render_raw(&cfg).unwrap();
+                    let rows = raw.lines().filter(|r| !r.is_empty());
+                    rows.map(String::from).collect()
+                };
+                assert_eq!(
+                    painted_rows(&text.replace('|', "||")),
+                    painted_rows(text),
+                    "{text} {mode:?}"
+                );
+            }
+        }
     }
 
     #[test]
