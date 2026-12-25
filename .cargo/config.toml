@@ -1,0 +1,6 @@
+# cfonts picks its colour depth from FORCE_COLOR, NO_COLOR and the terminal.
+# In wasm it sees none of them and uses truecolour. Pin the same for
+# `cargo test` and `cargo bench`, whatever shell they run in. This sets the
+# environment of the processes cargo starts; it adds nothing to a build.
+[env]
+FORCE_COLOR = { value = "3", force = true }
