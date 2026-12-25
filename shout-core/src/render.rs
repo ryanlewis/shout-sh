@@ -108,10 +108,6 @@ fn bg_color_enum(name: &str) -> Option<BgColors> {
     lookup(&BG_COLORS, name)
 }
 
-pub fn is_bg_color(name: &str) -> bool {
-    bg_color_enum(name).is_some()
-}
-
 /// For shader-driven modes: paint each of the font's slots with a distinct
 /// sentinel RGB so the shader can see which slot a cell came from. For
 /// single-slot fonts there's nothing to differentiate, so `fallback` is
@@ -1322,7 +1318,6 @@ mod tests {
         ];
         for (name, want) in table {
             assert_eq!(bg_color_enum(name), Some(want), "{name:?}");
-            assert!(is_bg_color(name), "{name:?}");
         }
     }
 
@@ -1330,7 +1325,6 @@ mod tests {
     fn bg_color_enum_rejects_other_names() {
         for name in ["graybright", "Black", "RED", " red", "puce", "none"] {
             assert_eq!(bg_color_enum(name), None, "{name:?}");
-            assert!(!is_bg_color(name), "{name:?}");
         }
     }
 
