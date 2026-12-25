@@ -49,7 +49,7 @@ size_of() {
 	jq -n --arg file "${1#"$checkout"/}" \
 		--argjson raw "$(wc -c <"$1")" \
 		--argjson gzip "$(gzip -9 -c "$1" | wc -c)" \
-		--argjson brotli "$(node -p 'zlib.brotliCompressSync(fs.readFileSync(process.argv[1])).length' "$1")" \
+		--argjson brotli "$(node -p 'String(zlib.brotliCompressSync(fs.readFileSync(process.argv[1])).length)' "$1")" \
 		'{file: $file, raw: $raw, gzip: $gzip, brotli: $brotli}'
 }
 jq -n --argjson worker "$(size_of "$checkout/shout-worker/build/index_bg.wasm")" \

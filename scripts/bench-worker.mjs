@@ -31,7 +31,9 @@ if (!Number.isInteger(SAMPLES) || SAMPLES < 1) {
 }
 
 // worker-build's index.js imports `cloudflare:workers`, which Node does not
-// have, so point it at a stub. Node loads the wasm import itself.
+// have, so point it at a stub. Node loads `import source x from "y.wasm"`
+// itself. worker-build 0.8 wrote a plain import, which Node would run as an
+// ES module, so turn that into the same form.
 const stub = `
 export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }
 export const tracing = { getActiveSpan() { return null; } };`;
@@ -39,6 +41,15 @@ registerHooks({
 	resolve(spec, ctx, next) {
 		if (spec !== "cloudflare:workers") return next(spec, ctx);
 		return { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true };
+	},
+	load(url, ctx, next) {
+		const loaded = next(url, ctx);
+		if (!url.endsWith("/index.js")) return loaded;
+		const source = Buffer.from(loaded.source).toString().replace(
+			/\bimport\s+([\w$]+)\s*from\s*(["'][^"']+\.wasm["'])/,
+			(_, name, file) => `import source ${name} from ${file}`,
+		);
+		return { ...loaded, source };
 	},
 });
 // The glue listens for uncaught errors on the global scope.
