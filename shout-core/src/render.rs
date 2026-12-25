@@ -1106,12 +1106,13 @@ mod tests {
     #[test]
     fn letter_rows_wrap_where_cfonts_does() {
         // `console` letters are one column wide, so some of these lines end
-        // exactly at the limit. `3d` starts each line with a buffer.
+        // exactly at the limit. `3d` starts each line with a buffer. The
+        // letter before the `|` must not count towards the next line.
         let width = cfonts_width();
         for (font, columns) in [("console", 1), ("tiny", 4), ("3d", 12)] {
             for letter_spacing in 0..6 {
                 let opts = Options {
-                    text: "a".repeat(2 * width / columns),
+                    text: format!("a|{}", "a".repeat(2 * width / columns)),
                     font: resolve(font).unwrap(),
                     letter_spacing,
                     spaceless: true,
@@ -1168,6 +1169,8 @@ mod tests {
                     gradient: vec!["#ff0000".into(), "#ff9900".into(), "#ffff00".into()],
                     transition_gradient: true,
                     spaceless: true,
+                    // No wrapping at the width of the tests' terminal.
+                    env: Env::Browser,
                     ..Options::default()
                 };
                 assert_eq!(
