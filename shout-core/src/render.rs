@@ -514,16 +514,57 @@ pub fn render_cells(cfg: &RenderConfig) -> Result<Vec<Cell>, RenderError> {
     Ok(sgr::parse(&render_raw(cfg)?))
 }
 
-/// Apply a filter to a cell grid at frame N and append the ANSI bytes to
-/// `out`. Reserve `sgr::emit_capacity(cells)` up front to avoid regrowth.
-pub fn emit_shaded_into<F: Filter>(cells: &[Cell], filter: &F, frame: u64, out: &mut String) {
-    sgr::emit_with(cells, |c| filter.shade(c, frame), out);
+/// The escapes that open and close a banner's background, which
+/// `sgr::parse` does not keep. Empty without a background.
+#[derive(Default)]
+pub struct Background {
+    open: String,
+    close: String,
+    /// Blank rows above the background: the banner's top padding.
+    lead: usize,
 }
 
-/// Apply a filter to a cell grid at frame N and emit the ANSI bytes.
+impl Background {
+    pub fn new(cfg: &RenderConfig) -> Self {
+        match bg_color_enum(&cfg.background) {
+            Some(color) if color != BgColors::Transparent && !cfg.browser => {
+                let (open, close) = get_background_color(&color);
+                let lead = usize::from(cfg.padding);
+                Self { open, close, lead }
+            }
+            _ => Self::default(),
+        }
+    }
+
+    /// Bytes the background adds to a frame.
+    pub fn size(&self) -> usize {
+        self.open.len() + self.close.len()
+    }
+}
+
+/// Apply a filter to a cell grid at frame N and append the ANSI bytes to
+/// `out`, on background `bg`. Reserve `sgr::emit_capacity(cells)` plus
+/// `bg.size()` up front to avoid regrowth.
+pub fn emit_shaded_into<F: Filter>(
+    cells: &[Cell],
+    filter: &F,
+    frame: u64,
+    bg: &Background,
+    out: &mut String,
+) {
+    let start = out.len();
+    sgr::emit_with(cells, |c| filter.shade(c, frame), out);
+    // The frame starts with a line break for each blank row. A banner with
+    // no glyphs has an empty frame.
+    out.insert_str(out.len().min(start + bg.lead), &bg.open);
+    out.push_str(&bg.close);
+}
+
+/// Apply a filter to a cell grid at frame N and emit the ANSI bytes, without
+/// a background.
 pub fn emit_shaded<F: Filter>(cells: &[Cell], filter: &F, frame: u64) -> String {
     let mut out = String::with_capacity(sgr::emit_capacity(cells));
-    emit_shaded_into(cells, filter, frame, &mut out);
+    emit_shaded_into(cells, filter, frame, &Background::default(), &mut out);
     out
 }
 
@@ -536,51 +577,20 @@ pub fn render_config(cfg: &RenderConfig) -> Result<String, RenderError> {
             let raw = render_raw(cfg)?;
             let cells = sgr::parse(&raw);
             let shader = Shader::for_mode(mode, sgr::row_count(&cells));
-            Ok(reframe(&raw, &emit_shaded(&cells, &shader, 0)))
+            let bg = Background::new(cfg);
+            let mut out = String::with_capacity(raw.len());
+            emit_shaded_into(&cells, &shader, 0, &bg, &mut out);
+            // The cells end at the last glyph. Put back the blank rows after
+            // it, or after the background if there is one. Text of blank
+            // lines alone gives an empty frame, and has no such rows.
+            let body = raw.trim_end_matches('\n');
+            if !body.is_empty() {
+                out.push_str(&raw[body.len()..]);
+            }
+            Ok(out)
         }
         None | Some(Mode::Solid) => render_raw(cfg),
     }
-}
-
-/// `sgr::parse` keeps only glyphs and their foreground colours, so a frame
-/// emitted from `raw`'s cells loses what `raw` carries around the glyphs:
-/// the blank rows after the last glyph and the background escapes cfonts
-/// wraps the banner in. Put them back around `frame`.
-fn reframe(raw: &str, frame: &str) -> String {
-    let rest = raw.trim_start_matches('\n');
-    let lead = raw.len() - rest.len();
-    let body = rest.trim_end_matches('\n');
-    let tail = &rest[body.len()..];
-    // cfonts opens the background right after the leading blank rows and
-    // closes it after the last glyph.
-    let open = body
-        .strip_prefix("\x1b[")
-        .and_then(|r| r.split_once('m'))
-        .filter(|(params, _)| is_bg_sgr(params))
-        .map_or("", |(params, _)| &body[..params.len() + 3]);
-    let close = if !open.is_empty() && body.ends_with(BG_DEFAULT) {
-        BG_DEFAULT
-    } else {
-        ""
-    };
-    let (lead_rows, glyphs) = frame.split_at(lead.min(frame.len()));
-    let mut out = String::with_capacity(frame.len() + open.len() + close.len() + tail.len());
-    out.push_str(lead_rows);
-    out.push_str(open);
-    out.push_str(glyphs);
-    out.push_str(close);
-    out.push_str(tail);
-    out
-}
-
-const BG_DEFAULT: &str = "\x1b[49m";
-
-/// Whether an SGR parameter list sets the background colour.
-fn is_bg_sgr(params: &str) -> bool {
-    matches!(
-        params.split(';').next().and_then(|p| p.parse::<u8>().ok()),
-        Some(40..=48 | 100..=107)
-    )
 }
 
 pub fn banner() -> String {
@@ -596,6 +606,8 @@ mod tests {
     use cfonts::render;
 
     use super::*;
+
+    const BG_DEFAULT: &str = "\x1b[49m";
 
     fn base(text: &str) -> RenderConfig {
         RenderConfig {
@@ -907,6 +919,29 @@ mod tests {
     }
 
     #[test]
+    fn static_shaded_text_without_glyphs_is_empty() {
+        for mode in [Mode::Fire, Mode::Rainbow] {
+            let cfg = RenderConfig {
+                mode: Some(mode),
+                ..base("||")
+            };
+            assert_eq!(render_config(&cfg).unwrap(), "", "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn browser_render_has_no_background() {
+        // The playground tints its page instead.
+        for mode in [Mode::Fire, Mode::Rainbow, Mode::Solid] {
+            let cfg = |bg: &str| RenderConfig {
+                background: bg.into(),
+                ..browser_cfg("hi", "tiny", mode, "")
+            };
+            assert_eq!(render_config(&cfg("red")), render_config(&cfg("")));
+        }
+    }
+
+    #[test]
     fn browser_no_wrap_at_80_cols() {
         // Long input that would wrap at terminal_width=80 in Env::Cli. In
         // browser mode the wrap ceiling is 0xFFFF, so output stays one line.
@@ -1013,8 +1048,8 @@ mod tests {
         ];
         for font in ["tiny", "simple", "simpleblock", "simple3d", "console"] {
             for (mode, preset, bg) in [
-                // No fire with a background: `reframe` drops trailing blank
-                // rows there, as it does for rainbow.
+                // No fire with a background: `render_config` drops trailing
+                // blank rows there, as it does for rainbow.
                 (Mode::Fire, "", ""),
                 (Mode::Solid, "sunset", ""),
                 (Mode::Solid, "sunset", "red"),
