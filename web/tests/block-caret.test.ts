@@ -96,7 +96,28 @@ describe('BlockCaret', () => {
 		expect(caretOf(parent).classList.contains('on')).toBe(false);
 	});
 
-	it.each(['input', 'keyup', 'keydown', 'click', 'focus', 'select'])(
+	// 50 chars are 400px of text in a 200px box that starts 20px into the parent.
+	it.each([
+		{ at: 50, scrollLeft: 200, left: '220px', visibility: '' },
+		{ at: 25, scrollLeft: 200, left: '20px', visibility: '' },
+		{ at: 24, scrollLeft: 200, left: '12px', visibility: 'hidden' },
+		{ at: 50, scrollLeft: 0, left: '420px', visibility: 'hidden' },
+	])(
+		'follows scrolled text and hides outside the box: char $at, scrolled $scrollLeft',
+		({ at, scrollLeft, left, visibility }) => {
+			const { parent, input } = setup('x'.repeat(50));
+			mountBlockCaret(input);
+			input.setSelectionRange(at, at);
+			input.scrollLeft = scrollLeft;
+			rafs.length = 0;
+			input.dispatchEvent(new Event('scroll'));
+			flushRaf();
+			expect(caretOf(parent).style.left).toBe(left);
+			expect(caretOf(parent).style.visibility).toBe(visibility);
+		},
+	);
+
+	it.each(['input', 'keyup', 'keydown', 'click', 'focus', 'select', 'scroll'])(
 		'%s schedules a reposition on the next animation frame',
 		(ev) => {
 			const { parent, input } = setup();
