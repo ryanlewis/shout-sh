@@ -15,7 +15,7 @@
 // and the wasm-bindgen glue.
 
 import { execFileSync } from "node:child_process";
-import { register } from "node:module";
+import { registerHooks } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -30,32 +30,17 @@ if (!Number.isInteger(SAMPLES) || SAMPLES < 1) {
 	process.exit(2);
 }
 
-// worker-build's index.js imports `cloudflare:workers` and the wasm file
-// as a module. Node has neither, so serve both from a loader hook.
-const hooks = `
-export async function resolve(spec, ctx, next) {
-	if (spec === "cloudflare:workers") return { url: "bench:workers", shortCircuit: true };
-	return next(spec, ctx);
-}
-export async function load(url, ctx, next) {
-	if (url === "bench:workers") {
-		return {
-			format: "module",
-			shortCircuit: true,
-			source: "export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }",
-		};
-	}
-	if (url.endsWith(".wasm")) {
-		return {
-			format: "module",
-			shortCircuit: true,
-			source: "import { readFileSync } from 'node:fs';" +
-				"export default new WebAssembly.Module(readFileSync(new URL(" + JSON.stringify(url) + ")));",
-		};
-	}
-	return next(url, ctx);
-}`;
-register(`data:text/javascript,${encodeURIComponent(hooks)}`);
+// worker-build's index.js imports `cloudflare:workers`, which Node does not
+// have, so point it at a stub. Node loads the wasm import itself.
+const stub = `
+export class WorkerEntrypoint { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }
+export const tracing = { getActiveSpan() { return null; } };`;
+registerHooks({
+	resolve(spec, ctx, next) {
+		if (spec !== "cloudflare:workers") return next(spec, ctx);
+		return { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true };
+	},
+});
 // The glue listens for uncaught errors on the global scope.
 globalThis.addEventListener ??= () => {};
 
@@ -120,14 +105,14 @@ const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, k 
 
 // Startup: compile the wasm, which index.js does at import. A Worker pays
 // it once per isolate. Each sample is a fresh Node process, so V8's module
-// cache cannot answer it. By default V8 compiles wasm lazily: compile()
-// only decodes and validates, and functions compile on first call. With
+// cache cannot answer it. By default V8 compiles wasm lazily: this only
+// decodes and validates, and functions compile on first call. With
 // --no-wasm-lazy-compilation it compiles every function up front, on
 // several threads, so CPU time is well above wall time.
 const COMPILE = `import { readFileSync } from "node:fs";
 const bytes = readFileSync(process.argv[1]);
 const t = process.cpuUsage(), w = performance.now();
-await WebAssembly.compile(bytes);
+new WebAssembly.Module(bytes);
 const d = process.cpuUsage(t);
 console.log(JSON.stringify({ cpu: (d.user + d.system) / 1000, wall: performance.now() - w }));`;
 const compile = (flags) => {

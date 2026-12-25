@@ -10,7 +10,7 @@
 # - native: the criterion benches in shout-core/benches/render.rs, run by
 #   `just bench` in <checkout>. Median and spread over criterion's samples.
 # - sizes: the Worker wasm and the playground wasm, raw, gzip -9 and
-#   brotli -q 11.
+#   brotli -q 11 (Node's default quality).
 # - worker: CPU time per request for the built Worker, run in Node by
 #   scripts/bench-worker.mjs. A local stand-in for Workers CPU time, not
 #   the same number; see that file.
@@ -30,7 +30,7 @@ mkdir -p "$2"
 out="$(cd "$2" && pwd)"
 samples="${SAMPLES:-15}"
 
-for tool in just cargo rustc node jq gzip brotli wasm-pack worker-build; do
+for tool in just cargo rustc node jq gzip wasm-pack worker-build; do
 	command -v "$tool" >/dev/null || {
 		echo "missing: $tool" >&2
 		exit 1
@@ -49,7 +49,7 @@ size_of() {
 	jq -n --arg file "${1#"$checkout"/}" \
 		--argjson raw "$(wc -c <"$1")" \
 		--argjson gzip "$(gzip -9 -c "$1" | wc -c)" \
-		--argjson brotli "$(brotli -q 11 -c "$1" | wc -c)" \
+		--argjson brotli "$(node -p 'zlib.brotliCompressSync(fs.readFileSync(process.argv[1])).length' "$1")" \
 		'{file: $file, raw: $raw, gzip: $gzip, brotli: $brotli}'
 }
 jq -n --argjson worker "$(size_of "$checkout/shout-worker/build/index_bg.wasm")" \
