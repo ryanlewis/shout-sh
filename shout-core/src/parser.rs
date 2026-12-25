@@ -768,18 +768,31 @@ mod tests {
     }
 
     #[test]
+    fn percent_encoded_plus_stays_a_plus() {
+        assert_eq!(parse("/1%2B1+is+2", None).text, "1+1 is 2");
+        assert_eq!(parse("/tiny/1%2B1+is+2", None).text, "1+1 is 2");
+    }
+
+    #[test]
     fn control_chars_stripped_from_text() {
         // %1B is ESC; raw escapes must not reach cfonts (terminal injection).
         let cfg = parse("/%1B%5B31mPWNED", None);
         assert!(!cfg.text.contains('\x1b'));
         assert!(!cfg.text.chars().any(|c| c.is_control()));
+        // BEL, DEL and the C1 controls: U+009B is a one-character CSI.
+        assert_eq!(parse("/a%07b%7Fc%C2%9Bd%C2%9De", None).text, "abcde");
     }
 
     #[test]
     fn bidi_override_stripped_from_text() {
-        // U+202E (RLO) flips the visible order of following chars.
-        let cfg = parse("/abc\u{202E}def", None);
-        assert!(!cfg.text.contains('\u{202E}'));
+        // U+202E (RLO), for one, flips the visible order of following chars.
+        for c in ('\u{202A}'..='\u{202E}')
+            .chain('\u{2066}'..='\u{2069}')
+            .chain(['\u{FEFF}'])
+        {
+            let cfg = parse(&format!("/abc{c}def"), None);
+            assert_eq!(cfg.text, "abcdef", "{c:?}");
+        }
     }
 
     #[test]

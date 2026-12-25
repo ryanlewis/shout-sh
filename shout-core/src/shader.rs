@@ -303,6 +303,37 @@ mod tests {
         assert_ne!(t0, t30);
     }
 
+    /// The colours users see at `/fire/...`: the flame gradient from top to
+    /// bottom, then the shadow and deep-shadow embers, with their flicker.
+    #[test]
+    fn fire_colours_are_pinned() {
+        let f = Fire { rows: 6 };
+        for (slot, row, col, frame, want) in [
+            (0, 0, 0, 0, (225, 218, 40)),
+            (0, 0, 3, 1, (255, 238, 40)),
+            (0, 1, 4, 7, (255, 198, 24)),
+            (0, 2, 9, 30, (242, 153, 8)),
+            (0, 3, 20, 8, (233, 110, 0)),
+            (0, 4, 41, 12, (254, 79, 0)),
+            (0, 5, 2, 5, (225, 28, 0)),
+            (0, 5, 60, 299, (236, 32, 0)),
+            (1, 0, 0, 0, (78, 20, 5)),
+            (1, 2, 7, 3, (82, 22, 5)),
+            (1, 4, 33, 8, (86, 23, 5)),
+            (1, 5, 11, 100, (92, 26, 5)),
+            (2, 0, 0, 0, (28, 5, 0)),
+            (2, 3, 5, 9, (32, 7, 0)),
+            (2, 5, 70, 200, (28, 5, 0)),
+        ] {
+            let c = cell('█', row, col, Some(SLOT_SENTINELS[slot]));
+            assert_eq!(
+                f.shade(&c, frame),
+                Some(want),
+                "slot {slot} row {row} col {col} frame {frame}"
+            );
+        }
+    }
+
     #[test]
     fn fire_is_deterministic() {
         let f = Fire { rows: 6 };
@@ -375,5 +406,16 @@ mod tests {
         assert_eq!(red, (255, 0, 0));
         assert_eq!(green, (0, 255, 0));
         assert_eq!(blue, (0, 0, 255));
+        // Halfway through each 60° sextant, where all three channels differ.
+        for (h, want) in [
+            (30.0, (255, 128, 0)),
+            (90.0, (128, 255, 0)),
+            (150.0, (0, 255, 128)),
+            (210.0, (0, 128, 255)),
+            (270.0, (128, 0, 255)),
+            (330.0, (255, 0, 128)),
+        ] {
+            assert_eq!(hsl_to_rgb(h, 1.0, 0.5), want, "hue {h}");
+        }
     }
 }

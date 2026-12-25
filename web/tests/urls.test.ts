@@ -35,7 +35,7 @@ describe('buildPath', () => {
 	});
 
 	it('spaces are encoded as +', () => {
-		expect(buildPath({ ...base, text: 'hello world' })).toBe('/hello+world');
+		expect(buildPath({ ...base, text: 'hello big world' })).toBe('/hello+big+world');
 	});
 
 	it('special characters are percent-encoded', () => {
@@ -94,7 +94,7 @@ describe('buildPath', () => {
 	});
 
 	it('positive maxLength adds a query param', () => {
-		expect(buildPath({ ...base, maxLength: 12 })).toBe('/HELLO?maxlength=12');
+		expect(buildPath({ ...base, maxLength: 1 })).toBe('/HELLO?maxlength=1');
 	});
 
 	it('background adds a query param', () => {
@@ -172,9 +172,13 @@ describe('buildCurl', () => {
 		expect(buildCurl({ ...base })).toBe('curl shout.sh/HELLO');
 	});
 
-	it('quotes URLs whose path contains a shell metachar like *', () => {
-		// encodeURIComponent leaves * as-is, so it lands unencoded in the URL.
-		expect(buildCurl({ ...base, text: '*' })).toBe(`curl 'shout.sh/*'`);
+	it.each([
+		['*', `curl 'shout.sh/*'`],
+		['(hi)', `curl 'shout.sh/(hi)'`],
+		['wow!!', `curl 'shout.sh/wow!!'`],
+		["it's", `curl 'shout.sh/it'\\''s'`],
+	])('quotes the URL for %j, as encodeURIComponent leaves shell metachars', (text, curl) => {
+		expect(buildCurl({ ...base, text })).toBe(curl);
 	});
 
 	it("escapes single quotes in the text using '\\''", () => {
