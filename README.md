@@ -117,8 +117,10 @@ $ curl 'shout.sh/HELLO?format=json'
 ```
 
 supported: `font`, `mode`, `color`, `preset`, `format`, `animate`, `once`,
-`fps`, `timeout`, and the layout and background keys below. query params
-override path directives.
+`fps`, `timeout`, and the layout and background keys below. a query param
+overrides the same setting in the path. a preset always beats a color, so
+`?color=` changes nothing when the path has a preset. `once` always beats
+`animate`, so `?animate=1` changes nothing when the path has `once`.
 
 - `?spacing=N` — space between letters. default 1, capped at 10. also `ls`,
   `letter-spacing`, `letter_spacing`.
