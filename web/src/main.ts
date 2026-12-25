@@ -86,30 +86,13 @@ async function main(): Promise<void> {
 		termCmd.textContent = buildCurl(state);
 	};
 
-	const shouter = mountShouter({
-		input: textIn,
-		initial: {
-			font: 'block',
-			mode: 'solid',
-			color: '',
-			preset: '',
-			once: false,
-			fps: 10,
-			letterSpacing: 1,
-			maxLength: 0,
-			padding: 2,
-			background: '',
-		},
-		onChange: push,
-	});
-
 	mountFontPicker(fontRoot, 'block', (font: FontName) => {
 		shouter.setFont(font);
 	});
 	const presetPicker = mountPresetPicker(presetRoot, '', (preset: PresetName) => {
 		shouter.setPreset(preset);
 	});
-	mountControls({
+	const controls = mountControls({
 		modeRoot,
 		onceCheckbox: onceCb,
 		fpsInput: fpsIn,
@@ -126,7 +109,7 @@ async function main(): Promise<void> {
 		onFpsChange: (fps) => shouter.setFps(fps),
 	});
 
-	mountAdvanced({
+	const advanced = mountAdvanced({
 		letterSpacingInput: lsIn,
 		letterSpacingValue: lsVal,
 		paddingInput: padIn,
@@ -134,6 +117,21 @@ async function main(): Promise<void> {
 		maxLengthInput: mlIn,
 		backgroundSelect: bgIn,
 		onChange: (adv) => shouter.setAdvanced(adv),
+	});
+
+	// Last, because it starts from the values the controls already hold. The
+	// callbacks above only run on user events, after this.
+	const shouter = mountShouter({
+		input: textIn,
+		initial: {
+			font: 'block',
+			mode: 'solid',
+			color: '',
+			preset: '',
+			...controls,
+			...advanced,
+		},
+		onChange: push,
 	});
 }
 

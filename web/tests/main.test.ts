@@ -109,6 +109,35 @@ describe('main', () => {
 		expect(document.querySelector('.block-caret')).not.toBeNull();
 	});
 
+	// A browser can restore form values on reload, and the controls can be
+	// used while the wasm is still loading. No event reaches the page for either.
+	it('starts from the values the controls already hold', async () => {
+		$<HTMLInputElement>('#once-cb').checked = true;
+		$<HTMLInputElement>('#fps-in').value = '20';
+		$<HTMLInputElement>('#ls-in').value = '4';
+		$<HTMLInputElement>('#pad-in').value = '7';
+		$<HTMLInputElement>('#ml-in').value = '999';
+		$<HTMLSelectElement>('#bg-in').value = 'blue';
+		const wasm = (await boot()) as ReturnType<typeof fakeWasm>;
+
+		expect(wasm.renderOnce).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				letterSpacing: 4,
+				maxLength: 200, // typed past the input's max
+				padding: 7,
+				background: 'blue',
+			}),
+		);
+		expect($('#frame').style.background).toBe('#0000aa');
+		expect($('#term-cmd').textContent).toBe(
+			`curl 'shout.sh/once/hello%7Cworld?fps=20&spacing=4&padding=7&maxlength=200&bg=blue'`,
+		);
+		expect($('.check__box').textContent).toBe('[x]');
+		expect($('#fps-val').textContent).toBe('20');
+		expect($('#ls-val').textContent).toBe('4');
+		expect($('#pad-val').textContent).toBe('7');
+	});
+
 	it('focuses the text input with the cursor at the end on fine pointers', async () => {
 		await boot({ coarse: false });
 		const input = $<HTMLInputElement>('#text-in');
@@ -163,6 +192,19 @@ describe('main', () => {
 		expect($('#term-cmd').textContent).toBe(
 			`curl 'shout.sh/rainbow+once/hello%7Cworld?fps=20'`,
 		);
+	});
+
+	it.each([
+		['#ls-in', '3', 'spacing=3', '#ls-val'],
+		['#pad-in', '0', 'padding=0', '#pad-val'],
+		['#ml-in', '5', 'maxlength=5', null],
+	])('%s reaches the curl command', async (sel, value, param, label) => {
+		await boot();
+		const input = $<HTMLInputElement>(sel);
+		input.value = value;
+		input.dispatchEvent(new Event('input'));
+		expect($('#term-cmd').textContent).toBe(`curl 'shout.sh/hello%7Cworld?${param}'`);
+		if (label) expect($(label).textContent).toBe(value);
 	});
 
 	it('background choice tints the frame and lands in the URL', async () => {
