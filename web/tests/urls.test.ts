@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { buildPath, buildCurl, type UrlState } from '../src/urls.js';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { buildPath, buildCurl, ROUTE_NAMES, type UrlState } from '../src/urls.js';
 
 const base: UrlState = {
 	text: 'HELLO',
@@ -110,6 +112,38 @@ describe('buildPath', () => {
 				fps: 2,
 			}),
 		).toBe('/HELLO?fps=2&spacing=3&padding=4&maxlength=5&bg=red');
+	});
+
+	it.each(['fonts', 'presets', 'health', 'favicon.ico', 'favicon.svg', 'og.png'])(
+		'names the default font when the text is the route name %s',
+		(text) => {
+			expect(buildPath({ ...base, text })).toBe(`/block/${text}`);
+			expect(buildPath({ ...base, text, padding: 0 })).toBe(`/block/${text}?padding=0`);
+			expect(buildPath({ ...base, text, font: 'tiny' })).toBe(`/tiny/${text}`);
+		},
+	);
+
+	it.each([
+		// curl gets a banner here; only browsers get the page.
+		['about', '/about'],
+		['privacy', '/privacy'],
+		// Routes match the encoded path, case-sensitively.
+		['fonts/x', '/fonts%2Fx'],
+		['Fonts', '/Fonts'],
+		['fonts ', '/fonts+'],
+	])('leaves %j alone, as it is not a route for curl', (text, path) => {
+		expect(buildPath({ ...base, text })).toBe(path);
+	});
+
+	it('ROUTE_NAMES matches the single-segment routes in the Worker', () => {
+		const app = readFileSync(
+			resolve(import.meta.dirname, '../../shout-worker/src/app.rs'),
+			'utf8',
+		);
+		const body = /^fn named_route\([\s\S]*?^}/m.exec(app)?.[0] ?? '';
+		// "/fonts" counts; "/", "/fonts/" and "/fonts/{name}" do not.
+		const names = Array.from(body.matchAll(/"\/([^"/]+)"/g), (m) => m[1]);
+		expect([...ROUTE_NAMES].sort()).toEqual([...new Set(names)].sort());
 	});
 });
 
