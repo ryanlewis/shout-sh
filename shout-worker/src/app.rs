@@ -618,7 +618,7 @@ fn build_help_text() -> String {
     s.push_str("  `*bright` variants of all but gray, e.g. `redbright`, `cyanbright`.\n\n");
     s.push_str("PRESETS\n");
     s.push_str("  curated two-color palettes. multi-color fonts use both layers;\n");
-    s.push_str("  single-color fonts keep just the first.\n  ");
+    s.push_str("  single-color fonts fade between the two.\n  ");
     for (i, p) in presets::PRESETS.iter().enumerate() {
         if i > 0 {
             s.push_str(", ");
