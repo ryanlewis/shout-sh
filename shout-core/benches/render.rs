@@ -13,8 +13,7 @@
 //! animated stream. `emit_html` is the same for a frame of the browser
 //! playground, so its config has `browser` on, as shout-wasm's does. The
 //! other configs match what the Worker builds for a curl request (`browser`
-//! off). cfonts picks its colour depth from the terminal, so run through
-//! `just bench`, which detaches it to get the Worker's truecolor.
+//! off). `.cargo/config.toml` pins the Worker's truecolor.
 
 use std::hint::black_box;
 

@@ -241,7 +241,7 @@ fn render_raw(cfg: &RenderConfig) -> Result<String, RenderError> {
             if fonts::color_count(&cfg.font) >= 2 {
                 apply_slot_sentinels(&cfg.font, &mut opts, Colors::White);
             } else {
-                // Named-color gradients panic cfonts (see spike-findings); always pass hex.
+                // Named-color gradients panic cfonts; always pass hex.
                 opts.gradient = vec!["#ff0000".into(), "#ff9900".into(), "#ffff00".into()];
                 opts.transition_gradient = true;
             }

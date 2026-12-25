@@ -9,7 +9,7 @@ name = "shout-sh-proxy"
 main = "build/index.js"
 compatibility_date = "2026-09-18"
 # Aborts request.signal when the client disconnects, which ends the
-# animation stream. See disconnected() in src/glue.rs.
+# animation stream. See `Disconnect` in src/glue.rs.
 compatibility_flags = ["enable_request_signal"]
 workers_dev = false
 
@@ -86,12 +86,13 @@ class_name = "StreamSlots"
 tag = "v1"
 new_sqlite_classes = ["StreamSlots"]
 
-# CPU time, not wall time: waiting between frames is free. The heaviest
-# stream the parser accepts is 3d + rainbow, ls=10, pad=10 and 200 wide
-# characters: 5.7ms and 1.36MB per frame (measured on an Apple M-series
-# core, wasm in V8), so 30fps for 300s is about 52s. 120s lets it finish
-# on slower server cores and still caps what one request can cost.
-# Typical streams use well under 1s. Needs the Workers Paid plan.
+# CPU time, not wall time: waiting between frames is free. The slowest
+# first renders found take about 35ms (local wrangler dev). After that,
+# stream::cap holds a stream to about 64MB, whatever its fps and timeout.
+# Of 1,800 streams asking for 30fps and 300s, run to the end in Node on an
+# x86 server (wasm in V8), none used more than 0.4s. So 120s is far above
+# what a request needs and only stops a runaway one. Needs the Workers Paid
+# plan.
 [limits]
 cpu_ms = 120000
 

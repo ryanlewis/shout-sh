@@ -11,7 +11,8 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 cfonts = "=1.3.0"
 
-# wasm release profile — shipped to the browser, optimize for size.
+# wasm release profile — used by the Worker and the browser bundle, optimize
+# for size.
 [profile.release]
 opt-level = "z"
 lto = true
