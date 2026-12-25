@@ -170,8 +170,9 @@ mod tests {
     #[test]
     fn device_status_report_stripped() {
         // ESC [ 6 n — "report cursor position". Reply comes back on stdin.
-        let s = "\x1b[6n";
-        assert_eq!(sanitize_ansi(s), "");
+        // `?25` is only allowed for the cursor visibility verbs.
+        assert_eq!(sanitize_ansi("\x1b[6n"), "");
+        assert_eq!(sanitize_ansi("\x1b[?25n"), "");
     }
 
     #[test]
@@ -183,6 +184,8 @@ mod tests {
     #[test]
     fn bare_esc_stripped() {
         assert_eq!(sanitize_ansi("a\x1bb"), "ab");
+        // ESC as the very last byte has nothing after it to look at.
+        assert_eq!(sanitize_ansi("a\x1b"), "a");
     }
 
     #[test]
@@ -204,6 +207,13 @@ mod tests {
         assert_eq!(sanitize_ansi("\x1b[0J"), "");
         assert_eq!(sanitize_ansi("\x1b[1J"), "");
         assert_eq!(sanitize_ansi("\x1b[2J"), "\x1b[2J");
+    }
+
+    #[test]
+    fn only_home_and_up_cursor_moves_allowed() {
+        // `ESC [ 5 ; 5 H` could draw over text already on the screen.
+        assert_eq!(sanitize_ansi("\x1b[5;5H"), "");
+        assert_eq!(sanitize_ansi("\x1b[>5A"), "");
     }
 
     #[test]
