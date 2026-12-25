@@ -7,7 +7,8 @@
 // (at your option) any later version.
 
 //! HTML emitter. Mirrors `sgr::emit_with` but produces
-//! `<pre class="shout-frame">...<span style="color:#rrggbb">run</span>...</pre>`.
+//! `<span style="color:#rrggbb">run</span>`. The `<pre>` around the frame is
+//! the page's.
 //!
 //! This is the ONLY place cell text meets user-visible HTML. Every cell char
 //! is escaped here — callers MUST NOT concatenate user text into the output
@@ -42,18 +43,7 @@ where
     out
 }
 
-/// Emit the full `<pre>...</pre>` wrapper around a frame.
-pub fn emit_html_with<F>(cells: &[Cell], color_of: F, out: &mut String)
-where
-    F: Fn(&Cell) -> Option<Rgb>,
-{
-    out.push_str("<pre class=\"shout-frame\">");
-    emit_html_body(cells, color_of, out);
-    out.push_str("</pre>");
-}
-
-/// Emit only the inner content (no `<pre>` wrapper). Useful when the wrapper
-/// is already in the DOM and only the frame body is swapped each tick.
+/// Append a frame body to `out`.
 pub fn emit_html_body<F>(cells: &[Cell], color_of: F, out: &mut String)
 where
     F: Fn(&Cell) -> Option<Rgb>,
@@ -134,15 +124,6 @@ mod tests {
         let mut s = String::new();
         emit_html_body(cells, |c| c.rgb, &mut s);
         s
-    }
-
-    #[test]
-    fn wrapper_around_frame() {
-        let cells = parse("ab");
-        let mut s = String::new();
-        emit_html_with(&cells, |c| c.rgb, &mut s);
-        assert!(s.starts_with("<pre class=\"shout-frame\">"));
-        assert!(s.ends_with("</pre>"));
     }
 
     #[test]
