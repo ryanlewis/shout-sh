@@ -89,7 +89,7 @@ new_sqlite_classes = ["StreamSlots"]
 # CPU time, not wall time: waiting between frames is free. The slowest
 # first renders found take about 35ms (local wrangler dev). After that,
 # stream::cap holds a stream to about 64MB, whatever its fps and timeout.
-# Of 2,000 streams asking for 30fps and 300s, run to the end in Node on an
+# Of 1,800 streams asking for 30fps and 300s, run to the end in Node on an
 # x86 server (wasm in V8), none used more than 0.4s. So 120s is far above
 # what a request needs and only stops a runaway one. Needs the Workers Paid
 # plan.
