@@ -22,6 +22,3 @@ pub mod render;
 pub mod sanitize;
 pub mod sgr;
 pub mod shader;
-
-pub use parser::{Mode, RenderConfig, parse};
-pub use render::{RenderError, banner, emit_shaded, render_cells, render_config};
