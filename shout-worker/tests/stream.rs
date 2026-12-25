@@ -219,10 +219,12 @@ fn frames_match_emit_shaded() {
 #[test]
 fn late_wakeup_skips_missed_ticks() {
     let mut anim = animation(get("/rainbow/hi?fps=10&timeout=5"));
-    assert!(matches!(anim.step(0), Step::Frame(_)));
-    // Wake 350ms late: one catch-up frame, then wait for the 400ms tick.
-    assert!(matches!(anim.step(450), Step::Frame(_)));
-    assert_eq!(anim.step(450), Step::Wait(50));
+    // Not 0, so that mixing up clock time and stream time shows.
+    let start = 1_000_000;
+    assert!(matches!(anim.step(start), Step::Frame(_)));
+    // Wake 350ms late: one catch-up frame, then wait for the 500ms tick.
+    assert!(matches!(anim.step(start + 450), Step::Frame(_)));
+    assert_eq!(anim.step(start + 450), Step::Wait(50));
 }
 
 #[test]
