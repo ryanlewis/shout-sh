@@ -956,6 +956,8 @@ mod tests {
         ];
         for font in ["tiny", "simple", "simpleblock", "simple3d", "console"] {
             for (mode, preset, bg) in [
+                // No fire with a background: `reframe` drops trailing blank
+                // rows there, as it does for rainbow.
                 (Mode::Fire, "", ""),
                 (Mode::Solid, "sunset", ""),
                 (Mode::Solid, "sunset", "red"),
@@ -985,6 +987,32 @@ mod tests {
                         bg_parts(&render_config(&cfg).unwrap()),
                         bg_parts(&render_config(&solid).unwrap()),
                         "{cfg:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_without_blank_lines_matches_cfonts() {
+        // Pins the gradient's first column and width to cfonts' own.
+        for font in ["tiny", "simple", "simpleblock", "simple3d", "console"] {
+            for background in [BgColors::Transparent, BgColors::Red] {
+                for text in ["Hi", "A|Bib", "  A|   B"] {
+                    let opts = Options {
+                        text: text.into(),
+                        font: resolve(font).unwrap(),
+                        gradient: vec!["#ff0000".into(), "#ff9900".into(), "#ffff00".into()],
+                        transition_gradient: true,
+                        spaceless: true,
+                        background: background.clone(),
+                        env: Env::Cli,
+                        ..Options::default()
+                    };
+                    assert_eq!(
+                        render_gradient(&opts),
+                        render(opts.clone()).text,
+                        "{font} {background:?} {text}"
                     );
                 }
             }
