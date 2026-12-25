@@ -16,9 +16,10 @@
 //! tests check which asset path is requested and with which headers;
 //! `just smoke` checks the bytes through `wrangler dev`.
 
+use shout_core::presets::PRESETS;
 use shout_core::sgr::parse as parse_cells;
 use shout_core::shader::slot_of;
-use shout_worker::app::{Body, Limit, Reply, Request, handle, help_text, plan};
+use shout_worker::app::{Body, CAPPED_HEADER, Limit, Reply, Request, handle, help_text, plan};
 use shout_worker::event::RenderKind;
 
 fn req(uri: &str) -> Request<'_> {
@@ -103,6 +104,9 @@ fn root_help_text_includes_usage() {
     assert!(body.contains("FONTS"));
     assert!(body.contains("MODES"));
     assert_eq!(body, help_text());
+    assert!(body.to_lowercase().contains(CAPPED_HEADER));
+    let presets: Vec<_> = PRESETS.iter().map(|p| p.name).collect();
+    assert!(body.contains(&format!("\n  {}\n", presets.join(", "))));
 }
 
 #[test]
@@ -117,15 +121,15 @@ fn fonts_lists_thirteen() {
 
 #[test]
 fn font_preview_renders() {
-    let r = get("/fonts/block");
+    let r = get("/fonts/chrome");
     assert_eq!(r.status, 200);
-    assert!(!text(&r).is_empty());
+    assert_eq!(text(&r), text(&get("/chrome+sunset/Hello+World")));
 }
 
 #[test]
-fn font_preview_name_is_percent_decoded() {
-    let r = get("/fonts/bl%6Fck");
-    assert_eq!(r.status, 200);
+fn preview_names_are_percent_decoded_and_lowercased() {
+    assert_eq!(get("/fonts/BL%6Fck").status, 200);
+    assert_eq!(get("/presets/SUN%73et").status, 200);
 }
 
 #[test]
@@ -346,12 +350,23 @@ fn oversize_url_rejected_with_414() {
     let r = get(&format!("/{huge}"));
     assert_eq!(r.status, 414);
     assert_eq!(text(&r), "url too long.\n");
+    assert_eq!(ctype(&r), "text/plain; charset=utf-8");
+    assert_eq!(r.event.status, 414);
 }
 
 #[test]
 fn oversize_query_counts_towards_414() {
     let r = get(&format!("/hi?x={}", "a".repeat(600)));
     assert_eq!(r.status, 414);
+}
+
+#[test]
+fn url_limit_is_inclusive_and_counts_the_question_mark() {
+    for start in ["/", "/hi?x="] {
+        let longest = format!("{start:a<512}");
+        assert_eq!(get(&longest).status, 200, "{start}");
+        assert_eq!(get(&format!("{longest}a")).status, 414, "{start}");
+    }
 }
 
 #[test]
@@ -519,9 +534,10 @@ fn app_asset_nested_path_falls_through_to_render() {
 #[test]
 fn app_asset_is_immutable_cacheable() {
     let r = get("/_app/main-ABC123.js");
-    let cc = r.header("cache-control").unwrap_or_default();
-    assert!(cc.contains("immutable"), "got: {cc}");
-    assert!(cc.contains("max-age="), "got: {cc}");
+    assert_eq!(
+        r.header("cache-control"),
+        Some("public, max-age=31536000, immutable")
+    );
 }
 
 #[test]
@@ -646,15 +662,18 @@ fn events_never_carry_user_text() {
 fn events_record_kind_font_mode_status() {
     let e = get("/tiny/hi").event;
     assert_eq!(e.kind, Some(RenderKind::Static));
+    assert_eq!(e.blobs(), ["/render", "static", "tiny", "default", "", ""]);
     assert_eq!(e.font, "tiny");
     assert_eq!(e.mode, "default");
     assert_eq!(e.status, 200);
 
     let e = get("/hi?format=json").event;
     assert_eq!(e.kind, Some(RenderKind::Json));
+    assert_eq!(e.blobs()[1], "json");
 
     let e = get("/fire/hi").event;
     assert_eq!(e.kind, Some(RenderKind::Animated));
+    assert_eq!(e.blobs()[1], "animated");
     assert_eq!(e.mode, "fire");
 
     let e = get("/hi?font=standard").event;
