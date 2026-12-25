@@ -57,14 +57,14 @@ available: `red`, `green`, `blue`, `yellow`, `cyan`, `magenta`, `white`,
 
 ### presets
 
-curated multi-color palettes for fonts that support more than one color
-layer (`block`, `chrome`, `3d`, etc. use two; `chrome` uses three). on
-single-color fonts like `tiny` the first stop is used and the rest are
-silently dropped, so the same preset name "just works" everywhere.
+curated two-color palettes. fonts with two color layers (`block`, `3d`,
+etc.) get one color on each; `chrome` has three layers, and the third repeats
+the second color. single-color fonts like `tiny` fade from the first color to
+the second across the banner, so the same preset name "just works" everywhere.
 
 ```
 $ curl shout.sh/sunset/hi        # two-tone on block
-$ curl shout.sh/ocean/3d/Hello   # preset + font
+$ curl shout.sh/ocean+3d/Hello   # preset + font
 $ curl shout.sh/presets          # list presets
 $ curl shout.sh/presets/sunset   # preview one
 ```
@@ -81,8 +81,8 @@ $ curl shout.sh/rainbow/hi     # animated hsl hue ring
 $ curl shout.sh/fire/hi        # animated red/orange/yellow flicker
 ```
 
-solid and bare colors never animate. rainbow and fire animate by default —
-add `once` to force a static frame.
+solid and bare colors stay static unless you add `animate`. rainbow and fire
+animate by default — add `once` to force a static frame.
 
 ### animation
 
@@ -117,7 +117,18 @@ $ curl 'shout.sh/HELLO?format=json'
 ```
 
 supported: `font`, `mode`, `color`, `preset`, `format`, `animate`, `once`,
-`fps`, `timeout`. query params override path directives.
+`fps`, `timeout`, and the layout and background keys below. query params
+override path directives.
+
+- `?spacing=N` — space between letters. default 1, capped at 10. also `ls`,
+  `letter-spacing`, `letter_spacing`.
+- `?padding=N` — vertical padding, in rows. default 2, capped at 10. also
+  `pad`. `spaceless`, here or in the path, is the same as `padding=0`.
+- `?maxlength=N` — most characters on a line. default 0 (no limit), capped at
+  200. lines wrap at 80 columns either way. also `ml`, `max-length`,
+  `max_length`.
+- `?bg=NAME` — background color: any of the [colors](#colors), `black` or
+  `transparent` (the default). also `background`.
 
 `animate` and `once` work bare (`?once`) or with a value: `1`, `true`, `yes`
 or `on` turn them on; `0`, `false`, `no` or `off` turn them off, so
@@ -193,11 +204,11 @@ needs rust with the `wasm32-unknown-unknown` target, `wasm-pack`,
 `<v>` from `WORKER_BUILD_VERSION` in `.github/workflows/ci.yml`),
 node and pnpm.
 
-the worker lives in `shout-worker/`. routing, parsing and stream framing are
-plain rust in `src/app.rs` and `src/stream.rs`, so `cargo test --all` covers
-them on the host. `src/glue.rs` is the wasm-only part: it reads the request,
-fetches html, css, js and wasm from workers static assets (`web/dist/`), and
-drives animation frames on a timer.
+the worker lives in `shout-worker/`. routing and stream framing are plain rust
+in `src/app.rs` and `src/stream.rs`, and parsing and rendering are in
+`shout-core/`, so `cargo test --all` covers them on the host. `src/glue.rs` is
+the wasm-only part: it reads the request, fetches html, css, js and wasm from
+workers static assets (`web/dist/`), and drives animation frames on a timer.
 
 ## justfile
 
@@ -226,8 +237,8 @@ the job skips the upload.
 a per-request cpu limit (needs the workers paid plan), the two rate-limit
 bindings, the `STREAM_SLOTS` durable object and its migration, and the
 `SHOUT_EVENTS` analytics engine dataset. the `SLOT_KEY_SECRET` secret is set
-once with `wrangler secret put`, not in ci. `src/event.rs` documents its
-columns.
+once with `wrangler secret put`, not in ci. `src/event.rs` documents the
+dataset's columns.
 
 ## license
 

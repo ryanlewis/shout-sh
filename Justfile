@@ -16,9 +16,9 @@ fmt:
 # Render benchmarks for shout-core (criterion). Uses the bench profile, which
 # inherits the size-tuned release profile. Extra args go to criterion, for
 # example `just bench -- --save-baseline main` then `-- --baseline main`.
-# cfonts picks its colour depth from the terminal on stdout, and uses
-# truecolor with none, as in the Worker. The terminal is detached so the
-# banners do not depend on the pane the bench runs in.
+# The banners do not depend on the pane the bench runs in:
+# .cargo/config.toml pins the Worker's truecolor, and shout-core wraps at 80
+# columns. The pipe through cat only keeps criterion's output plain.
 [doc("Render benchmarks for shout-core (criterion).")]
 [positional-arguments]
 bench *args:
