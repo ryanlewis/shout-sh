@@ -6,10 +6,10 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
-//! Named color palettes. Each preset is an ordered list of 1–3 hex stops
-//! consumed by cfonts' gradient path. At render time the renderer takes
-//! `stops[..font.color_count]` — extra stops are silently dropped so every
-//! preset reads as "close enough" on every font.
+//! Named color palettes. Each preset is an ordered list of hex stops. A font
+//! with two or more colors gets one stop per color: extra stops are dropped,
+//! and a short list repeats its last stop. A one-color font gets a gradient
+//! over all the stops. See `apply_preset` in render.rs.
 
 pub struct Preset {
     pub name: &'static str,

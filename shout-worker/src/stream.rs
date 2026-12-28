@@ -12,7 +12,7 @@
 //! on the host with a fake clock.
 
 use shout_core::parser::{Mode, RenderConfig};
-use shout_core::render::{RenderError, emit_shaded_into, render_cells};
+use shout_core::render::{Background, RenderError, emit_shaded_into, render_cells};
 use shout_core::sgr::{self, Cell, ansi};
 use shout_core::shader::Shader;
 
@@ -66,12 +66,14 @@ pub enum Step {
 
 pub struct Animation {
     cells: Vec<Cell>,
+    bg: Background,
     /// Frame 0 behind the clear, rendered up front to size the stream.
     /// Taken on first step.
     first: String,
     shader: Shader,
     up: String,
-    /// Bytes to reserve for a later frame: `up` plus `sgr::emit_capacity`.
+    /// Bytes to reserve for a later frame: `up`, `sgr::emit_capacity` and
+    /// the background.
     frame_capacity: usize,
     tick_ms: u64,
     timeout_ms: u64,
@@ -105,11 +107,12 @@ impl Animation {
         } else {
             String::from("\r")
         };
-        let emit_capacity = sgr::emit_capacity(&cells);
+        let bg = Background::new(cfg);
+        let emit_capacity = sgr::emit_capacity(&cells) + bg.size();
         let mut first = CLEAR.concat();
         let clear_len = first.len();
         first.reserve(emit_capacity);
-        emit_shaded_into(&cells, &shader, 0, &mut first);
+        emit_shaded_into(&cells, &shader, 0, &bg, &mut first);
         // Every later frame is the cursor-up plus a frame about this size.
         let frame_bytes = up.len() + first.len() - clear_len;
         let asked = (cfg.fps.max(1), cfg.timeout);
@@ -117,6 +120,7 @@ impl Animation {
         Ok(Self {
             frame_capacity: up.len() + emit_capacity,
             cells,
+            bg,
             first,
             shader,
             up,
@@ -165,7 +169,7 @@ impl Animation {
         // separately and then copied in behind it.
         let mut out = String::with_capacity(self.frame_capacity);
         out.push_str(&self.up);
-        emit_shaded_into(&self.cells, &self.shader, self.frame, &mut out);
+        emit_shaded_into(&self.cells, &self.shader, self.frame, &self.bg, &mut out);
         self.frame += 1;
         self.next_due_ms += self.tick_ms;
         if self.next_due_ms <= now_ms {

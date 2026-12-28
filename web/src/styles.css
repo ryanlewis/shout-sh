@@ -92,9 +92,6 @@ body {
 	font-weight: 500;
 	caret-color: transparent;
 }
-.text-in::placeholder {
-	color: var(--fg-3);
-}
 
 .block-caret {
 	position: absolute;

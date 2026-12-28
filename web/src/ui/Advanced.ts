@@ -19,41 +19,26 @@ export interface AdvancedOpts {
 	onChange: (state: AdvancedState) => void;
 }
 
+/** Returns the state the inputs hold at mount, which is not always the
+ *  defaults in the HTML: a browser can restore them on reload. */
 export function mountAdvanced(opts: AdvancedOpts): AdvancedState {
-	const state: AdvancedState = {
-		letterSpacing: Number(opts.letterSpacingInput.value),
-		maxLength: Number(opts.maxLengthInput.value),
-		padding: Number(opts.paddingInput.value),
-		background: opts.backgroundSelect.value,
-	};
-
-	opts.letterSpacingInput.addEventListener('input', () => {
-		const n = Number(opts.letterSpacingInput.value);
-		opts.letterSpacingValue.textContent = String(n);
-		state.letterSpacing = n;
-		opts.onChange({ ...state });
-	});
-
-	opts.paddingInput.addEventListener('input', () => {
-		const n = Number(opts.paddingInput.value);
-		opts.paddingValue.textContent = String(n);
-		state.padding = n;
-		opts.onChange({ ...state });
-	});
-
-	opts.maxLengthInput.addEventListener('input', () => {
+	const read = (): AdvancedState => {
+		const letterSpacing = Number(opts.letterSpacingInput.value);
+		opts.letterSpacingValue.textContent = String(letterSpacing);
+		const padding = Number(opts.paddingInput.value);
+		opts.paddingValue.textContent = String(padding);
 		const raw = Number(opts.maxLengthInput.value);
-		const n = Number.isFinite(raw) ? Math.max(0, Math.min(200, Math.trunc(raw))) : 0;
-		state.maxLength = n;
-		opts.onChange({ ...state });
-	});
+		const maxLength = Number.isFinite(raw) ? Math.max(0, Math.min(200, Math.trunc(raw))) : 0;
+		return { letterSpacing, maxLength, padding, background: opts.backgroundSelect.value };
+	};
+	const publish = (): void => opts.onChange(read());
 
-	opts.backgroundSelect.addEventListener('change', () => {
-		state.background = opts.backgroundSelect.value;
-		opts.onChange({ ...state });
-	});
+	opts.letterSpacingInput.addEventListener('input', publish);
+	opts.paddingInput.addEventListener('input', publish);
+	opts.maxLengthInput.addEventListener('input', publish);
+	opts.backgroundSelect.addEventListener('change', publish);
 
-	return { ...state };
+	return read();
 }
 
 /// Named ANSI colors → CSS colors, for the playground preview background.

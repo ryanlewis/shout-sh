@@ -6,7 +6,16 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
-use cfonts::{BgColors, Colors, Env, Options, Rgb, render};
+use std::collections::HashMap;
+
+use cfonts::chars::{
+    get_first_char_position, get_letter_length, get_letter_space, get_longest_line_len,
+    paint_letter,
+};
+use cfonts::color::{get_background_color, get_foreground_color, hex2rgb};
+use cfonts::font::Font;
+use cfonts::gradient::get_multiple_transition_colors;
+use cfonts::{BgColors, Colors, Env, Options, Rgb};
 
 use crate::fonts::{self, resolve};
 use crate::parser::{Mode, RenderConfig};
@@ -97,10 +106,6 @@ pub fn is_color(name: &str) -> bool {
 
 fn bg_color_enum(name: &str) -> Option<BgColors> {
     lookup(&BG_COLORS, name)
-}
-
-pub fn is_bg_color(name: &str) -> bool {
-    bg_color_enum(name).is_some()
 }
 
 /// For shader-driven modes: paint each of the font's slots with a distinct
@@ -236,7 +241,7 @@ fn render_raw(cfg: &RenderConfig) -> Result<String, RenderError> {
             if fonts::color_count(&cfg.font) >= 2 {
                 apply_slot_sentinels(&cfg.font, &mut opts, Colors::White);
             } else {
-                // Named-color gradients panic cfonts (see spike-findings); always pass hex.
+                // Named-color gradients panic cfonts; always pass hex.
                 opts.gradient = vec!["#ff0000".into(), "#ff9900".into(), "#ffff00".into()];
                 opts.transition_gradient = true;
             }
@@ -246,17 +251,137 @@ fn render_raw(cfg: &RenderConfig) -> Result<String, RenderError> {
     if cfg.browser && opts.transition_gradient {
         fit_gradient_width(&mut opts);
     }
-
-    let raw = render(opts).text;
-    let normalized = if cfg.browser {
-        browser_to_sgr(&raw)
+    let rows = if opts.transition_gradient {
+        gradient_rows(&opts)
     } else {
-        // Belt-and-braces against a future cfonts regression emitting
-        // anything beyond plain SGR. `browser_to_sgr` already constructs
-        // escapes from scratch, so it skips this filter.
-        sanitize_ansi(&raw)
+        letter_rows(&opts, wrap_width(&opts.env))
     };
-    Ok(pad_vertically(&normalized, cfg.padding))
+    let mut text = rows.join("\n");
+    if cfg.browser {
+        text = spans_to_sgr(&text);
+    } else if opts.background != BgColors::Transparent {
+        let (open, close) = get_background_color(&opts.background);
+        text = format!("{open}\n{text}{close}");
+    }
+    // Belt-and-braces against a future cfonts regression emitting anything
+    // beyond plain SGR.
+    Ok(pad_vertically(&sanitize_ansi(&text), cfg.padding))
+}
+
+/// The columns cfonts wraps at: 80 for a client with no terminal, as in the
+/// Worker, and its fixed limit in `Env::Browser`.
+fn wrap_width(env: &Env) -> usize {
+    match env {
+        Env::Cli => 80,
+        Env::Browser => 0xFFFF,
+    }
+}
+
+/// Lay out and colour the letters of `opts.text` as cfonts' `render` does,
+/// giving its rows before any gradient or background, wrapped at `width`
+/// columns. `render` itself formats the whole output so far for a debug
+/// message on every letter, even with debug off, so its time grows with the
+/// square of the text.
+fn letter_rows(opts: &Options, width: usize) -> Vec<String> {
+    let font = cfonts::font::get(&cfonts::font::load_all_fonts(), opts);
+    let (space, space_len) = letter_space(&font, opts);
+    let space = paint_letter(&space, font.colors, opts);
+    let buffer_len = get_letter_length(&font.buffer, font.lines, opts);
+
+    let add_line = |rows: &mut Vec<String>| {
+        rows.extend((0..opts.line_height).map(|_| String::new()));
+        rows.extend_from_slice(&font.buffer);
+    };
+    let mut rows = font.buffer.clone();
+    let (mut line_len, mut count) = (buffer_len, 0);
+    // Each letter used so far, painted, with its width.
+    let mut letters: HashMap<char, (Vec<String>, usize)> = HashMap::new();
+    for c in opts.text.chars() {
+        if c == '|' {
+            add_line(&mut rows);
+            (line_len, count) = (buffer_len, 0);
+            continue;
+        }
+        // Characters the font lacks are skipped.
+        let Some(glyph) = font.chars.get(&c.to_string().to_uppercase()) else {
+            continue;
+        };
+        let (letter, len) = letters.entry(c).or_insert_with(|| {
+            let len = get_letter_length(glyph, font.colors, opts);
+            (paint_letter(glyph, font.colors, opts), len)
+        });
+        if line_len + space_len + *len > width || (opts.max_length > 0 && count >= opts.max_length)
+        {
+            add_line(&mut rows);
+            (line_len, count) = (buffer_len, 0);
+        }
+        let top = rows.len() - font.lines;
+        for (row, (space, letter)) in rows[top..].iter_mut().zip(space.iter().zip(letter)) {
+            row.push_str(space);
+            row.push_str(letter);
+        }
+        line_len += space_len + *len;
+        count += 1;
+    }
+    rows
+}
+
+/// The blank columns before each letter, unpainted, and how many there are.
+fn letter_space(font: &Font, opts: &Options) -> (Vec<String>, usize) {
+    // Fonts without a letter space of their own get one column less.
+    let spacing = if font.letterspace_size == 0 {
+        opts.letter_spacing.saturating_sub(1)
+    } else {
+        opts.letter_spacing
+    };
+    let space = get_letter_space(&font.letterspace, spacing, opts);
+    let len = get_letter_length(&space, font.colors, opts);
+    (space, len)
+}
+
+/// The banner's rows, without colours. `Colors::System` adds no markup, so a
+/// row holds only the columns it draws.
+fn plain_rows(opts: &Options) -> Vec<String> {
+    let opts = Options {
+        gradient: Vec::new(),
+        colors: vec![Colors::System],
+        ..opts.clone()
+    };
+    letter_rows(&opts, wrap_width(&opts.env))
+}
+
+/// The first column a gradient over `rows` paints and the number of columns
+/// it spans, measured as cfonts' `gradient::add_gradient_colors` does.
+fn gradient_span(rows: &[String], opts: &Options) -> (usize, usize) {
+    let first = get_first_char_position(rows, opts);
+    let longest = get_longest_line_len(rows, rows.len(), opts);
+    (first, longest.saturating_sub(first))
+}
+
+/// The banner's rows painted with a transition gradient as cfonts' `render`
+/// paints them. cfonts 1.3.0 itself slices every letter row at the gradient's
+/// first column, so an empty row (a blank line of text) panics there unless
+/// that column is 0. Here an empty row stays empty.
+fn gradient_rows(opts: &Options) -> Vec<String> {
+    let rows = plain_rows(opts);
+    let (first, width) = gradient_span(&rows, opts);
+    let columns: Vec<(String, String)> =
+        get_multiple_transition_colors(&opts.gradient, width, opts)
+            .iter()
+            .map(|hex| get_foreground_color(&Colors::Rgb(hex2rgb(hex, opts))))
+            .collect();
+    rows.iter()
+        .map(|row| {
+            // Every column up to `first` is blank.
+            let mut painted: String = row.chars().take(first).collect();
+            for (c, (open, close)) in row.chars().skip(first).zip(&columns) {
+                painted.push_str(open);
+                painted.push(c);
+                painted.push_str(close);
+            }
+            painted
+        })
+        .collect()
 }
 
 /// Width, in columns, that wrapped gradient lines are fitted to. cfonts
@@ -286,23 +411,8 @@ fn gradient_overflows(width: usize, stops: usize) -> bool {
 /// `GRADIENT_MAX_WIDTH`. Every banner cfonts paints correctly keeps its
 /// layout.
 fn fit_gradient_width(opts: &mut Options) {
-    use cfonts::chars::{
-        get_first_char_position, get_letter_length, get_letter_space, get_longest_line_len,
-    };
-
-    // Letter and spacing widths, measured as cfonts' render() does.
-    let fonts = cfonts::font::load_all_fonts();
-    let font = cfonts::font::get(&fonts, opts);
-    let spacing = if font.letterspace_size == 0 && opts.letter_spacing > 0 {
-        opts.letter_spacing - 1
-    } else {
-        opts.letter_spacing
-    };
-    let space = get_letter_length(
-        &get_letter_space(&font.letterspace, spacing, opts),
-        font.colors,
-        opts,
-    );
+    let font = cfonts::font::get(&cfonts::font::load_all_fonts(), opts);
+    let (_, space) = letter_space(&font, opts);
     let buffer = get_letter_length(&font.buffer, font.lines, opts);
 
     // Lay the letters out the way cfonts' render() breaks lines (on `|` and
@@ -331,19 +441,8 @@ fn fit_gradient_width(opts: &mut Options) {
     if !gradient_overflows(longest, stops) {
         return;
     }
-    // The bound is too wide: measure the rows cfonts would paint, the way
-    // `gradient::add_gradient_colors` does. Without a gradient, cfonts
-    // paints letters in `colors`, which in `Env::Browser` adds `<span>`
-    // markup to the rows, so measure them uncoloured.
-    let rows = render(Options {
-        gradient: Vec::new(),
-        transition_gradient: false,
-        colors: vec![Colors::System],
-        ..opts.clone()
-    })
-    .vec;
-    let width = get_longest_line_len(&rows, rows.len(), opts)
-        .saturating_sub(get_first_char_position(&rows, opts));
+    // The bound is too wide: measure the rows the gradient would paint.
+    let (_, width) = gradient_span(&plain_rows(opts), opts);
     if !gradient_overflows(width, stops) {
         return;
     }
@@ -356,18 +455,11 @@ fn fit_gradient_width(opts: &mut Options) {
     };
 }
 
-/// Convert cfonts `Env::Browser` output into the SGR-bearing text our cell
-/// pipeline expects. Browser output wraps everything in a `<div>…</div>`,
-/// separates rows with `<br>\n`, and colors letters via
-/// `<span style="color:#rrggbb">…</span>`. We strip the wrapper, remove the
-/// `<br>` markers, and rewrite the spans as truecolor SGR escapes. Glyph
-/// characters are not escaped, so only those exact tags are markup. This lets
-/// us opt into `Env::Browser`'s 0xFFFF wrap width without adopting its HTML
-/// output format.
-fn browser_to_sgr(s: &str) -> String {
-    let after_open = s.split_once('>').map(|(_, rest)| rest).unwrap_or(s);
-    let body = after_open.strip_suffix("</div>").unwrap_or(after_open);
-
+/// Convert letters painted for `Env::Browser` into the SGR-bearing text our
+/// cell pipeline expects, by rewriting `<span style="color:#rrggbb">…</span>`
+/// as truecolor SGR escapes. Glyph characters are not escaped, so only those
+/// exact tags are markup.
+fn spans_to_sgr(body: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
@@ -385,9 +477,6 @@ fn browser_to_sgr(s: &str) -> String {
             rest = after;
         } else if let Some(after) = rest.strip_prefix("</span>") {
             out.push_str("\x1b[39m");
-            rest = after;
-        } else if let Some(after) = rest.strip_prefix("<br>") {
-            // The row break after `<br>` is carried by the following '\n'.
             rest = after;
         } else {
             // cfonts does not escape glyph characters, and `simple` and
@@ -421,16 +510,57 @@ pub fn render_cells(cfg: &RenderConfig) -> Result<Vec<Cell>, RenderError> {
     Ok(sgr::parse(&render_raw(cfg)?))
 }
 
-/// Apply a filter to a cell grid at frame N and append the ANSI bytes to
-/// `out`. Reserve `sgr::emit_capacity(cells)` up front to avoid regrowth.
-pub fn emit_shaded_into<F: Filter>(cells: &[Cell], filter: &F, frame: u64, out: &mut String) {
-    sgr::emit_with(cells, |c| filter.shade(c, frame), out);
+/// The escapes that open and close a banner's background, which
+/// `sgr::parse` does not keep. Empty without a background.
+#[derive(Default)]
+pub struct Background {
+    open: String,
+    close: String,
+    /// Blank rows above the background: the banner's top padding.
+    lead: usize,
 }
 
-/// Apply a filter to a cell grid at frame N and emit the ANSI bytes.
+impl Background {
+    pub fn new(cfg: &RenderConfig) -> Self {
+        match bg_color_enum(&cfg.background) {
+            Some(color) if color != BgColors::Transparent && !cfg.browser => {
+                let (open, close) = get_background_color(&color);
+                let lead = usize::from(cfg.padding);
+                Self { open, close, lead }
+            }
+            _ => Self::default(),
+        }
+    }
+
+    /// Bytes the background adds to a frame.
+    pub fn size(&self) -> usize {
+        self.open.len() + self.close.len()
+    }
+}
+
+/// Apply a filter to a cell grid at frame N and append the ANSI bytes to
+/// `out`, on background `bg`. Reserve `sgr::emit_capacity(cells)` plus
+/// `bg.size()` up front to avoid regrowth.
+pub fn emit_shaded_into<F: Filter>(
+    cells: &[Cell],
+    filter: &F,
+    frame: u64,
+    bg: &Background,
+    out: &mut String,
+) {
+    let start = out.len();
+    sgr::emit_with(cells, |c| filter.shade(c, frame), out);
+    // The frame starts with a line break for each blank row. A banner with
+    // no glyphs has an empty frame.
+    out.insert_str(out.len().min(start + bg.lead), &bg.open);
+    out.push_str(&bg.close);
+}
+
+/// Apply a filter to a cell grid at frame N and emit the ANSI bytes, without
+/// a background.
 pub fn emit_shaded<F: Filter>(cells: &[Cell], filter: &F, frame: u64) -> String {
     let mut out = String::with_capacity(sgr::emit_capacity(cells));
-    emit_shaded_into(cells, filter, frame, &mut out);
+    emit_shaded_into(cells, filter, frame, &Background::default(), &mut out);
     out
 }
 
@@ -443,51 +573,20 @@ pub fn render_config(cfg: &RenderConfig) -> Result<String, RenderError> {
             let raw = render_raw(cfg)?;
             let cells = sgr::parse(&raw);
             let shader = Shader::for_mode(mode, sgr::row_count(&cells));
-            Ok(reframe(&raw, &emit_shaded(&cells, &shader, 0)))
+            let bg = Background::new(cfg);
+            let mut out = String::with_capacity(raw.len());
+            emit_shaded_into(&cells, &shader, 0, &bg, &mut out);
+            // The cells end at the last glyph. Put back the blank rows after
+            // it, or after the background if there is one. Text of blank
+            // lines alone gives an empty frame, and has no such rows.
+            let body = raw.trim_end_matches('\n');
+            if !body.is_empty() {
+                out.push_str(&raw[body.len()..]);
+            }
+            Ok(out)
         }
         None | Some(Mode::Solid) => render_raw(cfg),
     }
-}
-
-/// `sgr::parse` keeps only glyphs and their foreground colours, so a frame
-/// emitted from `raw`'s cells loses what `raw` carries around the glyphs:
-/// the blank rows after the last glyph and the background escapes cfonts
-/// wraps the banner in. Put them back around `frame`.
-fn reframe(raw: &str, frame: &str) -> String {
-    let rest = raw.trim_start_matches('\n');
-    let lead = raw.len() - rest.len();
-    let body = rest.trim_end_matches('\n');
-    let tail = &rest[body.len()..];
-    // cfonts opens the background right after the leading blank rows and
-    // closes it after the last glyph.
-    let open = body
-        .strip_prefix("\x1b[")
-        .and_then(|r| r.split_once('m'))
-        .filter(|(params, _)| is_bg_sgr(params))
-        .map_or("", |(params, _)| &body[..params.len() + 3]);
-    let close = if !open.is_empty() && body.ends_with(BG_DEFAULT) {
-        BG_DEFAULT
-    } else {
-        ""
-    };
-    let (lead_rows, glyphs) = frame.split_at(lead.min(frame.len()));
-    let mut out = String::with_capacity(frame.len() + open.len() + close.len() + tail.len());
-    out.push_str(lead_rows);
-    out.push_str(open);
-    out.push_str(glyphs);
-    out.push_str(close);
-    out.push_str(tail);
-    out
-}
-
-const BG_DEFAULT: &str = "\x1b[49m";
-
-/// Whether an SGR parameter list sets the background colour.
-fn is_bg_sgr(params: &str) -> bool {
-    matches!(
-        params.split(';').next().and_then(|p| p.parse::<u8>().ok()),
-        Some(40..=48 | 100..=107)
-    )
 }
 
 pub fn banner() -> String {
@@ -500,7 +599,11 @@ pub fn banner() -> String {
 
 #[cfg(test)]
 mod tests {
+    use cfonts::render;
+
     use super::*;
+
+    const BG_DEFAULT: &str = "\x1b[49m";
 
     fn base(text: &str) -> RenderConfig {
         RenderConfig {
@@ -753,23 +856,20 @@ mod tests {
     }
 
     #[test]
-    fn browser_to_sgr_strips_wrapper_and_rewrites_spans() {
-        let in_ = "<div style=\"font-family:monospace\"><span style=\"color:#ff00aa\">A█</span><br>\n<span style=\"color:#00aaff\">B</span></div>";
-        let got = browser_to_sgr(in_);
+    fn spans_to_sgr_rewrites_spans() {
+        let in_ = "<span style=\"color:#ff00aa\">A█</span>\n<span style=\"color:#00aaff\">B</span>";
         assert_eq!(
-            got,
+            spans_to_sgr(in_),
             "\x1b[38;2;255;0;170mA█\x1b[39m\n\x1b[38;2;0;170;255mB\x1b[39m"
         );
     }
 
     #[test]
-    fn browser_to_sgr_keeps_glyph_angle_brackets() {
-        // cfonts does not escape glyphs, so a '<' in a letter reaches us raw,
-        // inside a span or between ANSI escapes on the gradient path.
-        let in_ =
-            "<div style=\"x\"><span style=\"color:#ff0000\">| <</span> >\x1b[39m<br>\n<></div>";
+    fn spans_to_sgr_keeps_glyph_angle_brackets() {
+        // cfonts does not escape glyphs, so a '<' in a letter reaches us raw.
+        let in_ = "<span style=\"color:#ff0000\">| <</span> >\x1b[39m\n<>";
         assert_eq!(
-            browser_to_sgr(in_),
+            spans_to_sgr(in_),
             "\x1b[38;2;255;0;0m| <\x1b[39m >\x1b[39m\n<>"
         );
     }
@@ -778,8 +878,8 @@ mod tests {
     fn browser_render_keeps_glyph_angle_brackets() {
         // `simple` and `simple3d` draw these letters with '<'. Env::Cli
         // output carries no HTML, so it shows where every glyph belongs.
-        // Env::Cli wraps at the width of the terminal running the tests, so
-        // render one letter at a time to keep it on one line.
+        // Env::Cli wraps at 80 columns, so render one letter at a time to
+        // keep it on one line.
         let letters = [("simple", "$kx"), ("simple3d", "&38kx")]
             .into_iter()
             .flat_map(|(font, text)| text.chars().map(move |c| (font, c)));
@@ -815,6 +915,29 @@ mod tests {
     }
 
     #[test]
+    fn static_shaded_text_without_glyphs_is_empty() {
+        for mode in [Mode::Fire, Mode::Rainbow] {
+            let cfg = RenderConfig {
+                mode: Some(mode),
+                ..base("||")
+            };
+            assert_eq!(render_config(&cfg).unwrap(), "", "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn browser_render_has_no_background() {
+        // The playground tints its page instead.
+        for mode in [Mode::Fire, Mode::Rainbow, Mode::Solid] {
+            let cfg = |bg: &str| RenderConfig {
+                background: bg.into(),
+                ..browser_cfg("hi", "tiny", mode, "")
+            };
+            assert_eq!(render_config(&cfg("red")), render_config(&cfg("")));
+        }
+    }
+
+    #[test]
     fn browser_no_wrap_at_80_cols() {
         // Long input that would wrap at terminal_width=80 in Env::Cli. In
         // browser mode the wrap ceiling is 0xFFFF, so output stays one line.
@@ -833,9 +956,7 @@ mod tests {
             lines <= 6,
             "expected <=6 line breaks (one banner), got {lines} in {out:?}"
         );
-        // The Env::Browser wrapper div must have been scrubbed.
-        assert!(!out.contains("<div"), "div wrapper leaked: {out:?}");
-        assert!(!out.contains("<br>"), "<br> leaked: {out:?}");
+        assert!(!out.contains("<span"), "span leaked: {out:?}");
     }
 
     #[test]
@@ -902,6 +1023,220 @@ mod tests {
         let fire = render_cells(&browser_cfg(text, "simple", Mode::Fire, "")).unwrap();
         let rainbow = render_cells(&browser_cfg(text, "simple", Mode::Rainbow, "")).unwrap();
         assert_eq!(layout(&fire), layout(&rainbow));
+    }
+
+    /// The banner above, inside and below a red background (all of it in
+    /// the first part without one), without SGR escapes.
+    fn bg_parts(s: &str) -> Vec<String> {
+        s.split("\x1b[41m")
+            .flat_map(|part| part.split(BG_DEFAULT))
+            .map(strip_sgr)
+            .collect()
+    }
+
+    #[test]
+    fn gradient_with_a_blank_line_keeps_the_solid_layout() {
+        // cfonts panics on an empty row when every letter row starts with a
+        // blank column, as most of these do on a one-slot gradient.
+        let texts = [
+            "A|", "A||B", "A|||B||", "|A", "||A|", "  A||  B", "   |", " | ", "A|\u{e9}",
+            "\u{e9}|A",
+        ];
+        for font in ["tiny", "simple", "simpleblock", "simple3d", "console"] {
+            for (mode, preset, bg) in [
+                // No fire with a background: `render_config` drops trailing
+                // blank rows there, as it does for rainbow.
+                (Mode::Fire, "", ""),
+                (Mode::Solid, "sunset", ""),
+                (Mode::Solid, "sunset", "red"),
+            ] {
+                for (text, letter_spacing, max_length, browser) in texts
+                    .iter()
+                    .flat_map(|t| [0, 1, 2, 10].map(|ls| (t, ls)))
+                    .flat_map(|(t, ls)| [0, 1].map(|ml| (t, ls, ml)))
+                    .flat_map(|(t, ls, ml)| [false, true].map(|b| (*t, ls, ml, b)))
+                {
+                    let cfg = RenderConfig {
+                        font: font.into(),
+                        mode: Some(mode),
+                        preset: preset.into(),
+                        background: bg.into(),
+                        letter_spacing,
+                        max_length,
+                        browser,
+                        ..base(text)
+                    };
+                    let solid = RenderConfig {
+                        mode: Some(Mode::Solid),
+                        preset: String::new(),
+                        ..cfg.clone()
+                    };
+                    assert_eq!(
+                        bg_parts(&render_config(&cfg).unwrap()),
+                        bg_parts(&render_config(&solid).unwrap()),
+                        "{cfg:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The width cfonts wraps `Env::Cli` at here. It asks the terminal the
+    /// tests run in, if there is one.
+    fn cfonts_width() -> usize {
+        let rows = render(Options {
+            text: "i".repeat(1000),
+            font: cfonts::Fonts::FontConsole,
+            letter_spacing: 0,
+            spaceless: true,
+            ..Options::default()
+        });
+        rows.vec[0].len()
+    }
+
+    #[test]
+    fn letter_rows_match_cfonts() {
+        let cli_width = cfonts_width();
+        let slots = SLOT_SENTINELS.map(|(r, g, b)| Colors::Rgb(Rgb::Val(r, g, b)));
+        let colors = [vec![Colors::System], vec![Colors::Red], slots.to_vec()];
+        let texts = [
+            "Hi",
+            "|A||b|",
+            // Unknown characters, and uppercase forms of several letters or
+            // of another script.
+            "\u{e9}A\u{65e5}|\u{df} \u{149}\u{fb01}\u{17f}\u{131}",
+            "the quick brown fox jumps",
+        ];
+        for font in fonts::FONTS {
+            for (env, width) in [(Env::Cli, cli_width), (Env::Browser, 0xFFFF)] {
+                for (letter_spacing, max_length) in
+                    [(0, 0), (1, 0), (2, 3), (10, 1), (3, 200), (0, 2)]
+                {
+                    for (colors, text) in colors.iter().flat_map(|c| texts.map(|t| (c, t))) {
+                        let opts = Options {
+                            text: text.into(),
+                            font: resolve(font).unwrap(),
+                            letter_spacing,
+                            max_length,
+                            spaceless: true,
+                            colors: colors.clone(),
+                            env: env.clone(),
+                            ..Options::default()
+                        };
+                        assert_eq!(
+                            letter_rows(&opts, width),
+                            render(opts.clone()).vec,
+                            "{opts:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn letter_rows_wrap_where_cfonts_does() {
+        // `console` letters are one column wide, so some of these lines end
+        // exactly at the limit. `3d` starts each line with a buffer. The
+        // letter before the `|` must not count towards the next line.
+        let width = cfonts_width();
+        for (font, columns) in [("console", 1), ("tiny", 4), ("3d", 12)] {
+            for letter_spacing in 0..6 {
+                let opts = Options {
+                    text: format!("a|{}", "a".repeat(2 * width / columns)),
+                    font: resolve(font).unwrap(),
+                    letter_spacing,
+                    spaceless: true,
+                    ..Options::default()
+                };
+                let rows = letter_rows(&opts, width);
+                assert_eq!(rows, render(opts).vec, "{font} {letter_spacing}");
+            }
+        }
+    }
+
+    #[test]
+    fn cli_wraps_at_80_columns() {
+        // Whatever the terminal, as the Worker has none.
+        let cfg = RenderConfig {
+            font: "console".into(),
+            padding: 0,
+            ..base(&"a".repeat(81))
+        };
+        assert_eq!(
+            render_config(&cfg).unwrap(),
+            format!("{}\n\na", "a".repeat(80))
+        );
+    }
+
+    #[test]
+    fn background_matches_cfonts() {
+        for text in ["hi", "|h||i|"] {
+            let cfg = RenderConfig {
+                color: "blue".into(),
+                background: "red".into(),
+                padding: 0,
+                ..base(text)
+            };
+            let opts = Options {
+                text: text.into(),
+                colors: vec![Colors::Blue],
+                background: BgColors::Red,
+                spaceless: true,
+                ..Options::default()
+            };
+            assert_eq!(render_config(&cfg).unwrap(), render(opts).text, "{text}");
+        }
+    }
+
+    #[test]
+    fn gradient_without_blank_lines_matches_cfonts() {
+        // Pins the gradient's first column and width to cfonts' own.
+        for font in ["tiny", "simple", "simpleblock", "simple3d", "console"] {
+            for text in ["Hi", "A|Bib", "  A|   B"] {
+                let opts = Options {
+                    text: text.into(),
+                    font: resolve(font).unwrap(),
+                    gradient: vec!["#ff0000".into(), "#ff9900".into(), "#ffff00".into()],
+                    transition_gradient: true,
+                    spaceless: true,
+                    // No wrapping at the width of the tests' terminal.
+                    env: Env::Browser,
+                    ..Options::default()
+                };
+                assert_eq!(
+                    gradient_rows(&opts),
+                    render(opts.clone()).vec,
+                    "{font} {text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn blank_line_leaves_the_gradient_on_the_letters() {
+        // The blank line must not move the gradient's first column: the
+        // letters keep the colours they have without it.
+        for text in ["A|B", "  A|  B"] {
+            for (mode, preset) in [(Mode::Fire, ""), (Mode::Solid, "sunset")] {
+                let painted_rows = |text: &str| -> Vec<String> {
+                    let cfg = RenderConfig {
+                        font: "tiny".into(),
+                        mode: Some(mode),
+                        preset: preset.into(),
+                        ..base(text)
+                    };
+                    let raw = render_raw(&cfg).unwrap();
+                    let rows = raw.lines().filter(|r| !r.is_empty());
+                    rows.map(String::from).collect()
+                };
+                assert_eq!(
+                    painted_rows(&text.replace('|', "||")),
+                    painted_rows(text),
+                    "{text} {mode:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1018,7 +1353,6 @@ mod tests {
         ];
         for (name, want) in table {
             assert_eq!(bg_color_enum(name), Some(want), "{name:?}");
-            assert!(is_bg_color(name), "{name:?}");
         }
     }
 
@@ -1026,7 +1360,6 @@ mod tests {
     fn bg_color_enum_rejects_other_names() {
         for name in ["graybright", "Black", "RED", " red", "puce", "none"] {
             assert_eq!(bg_color_enum(name), None, "{name:?}");
-            assert!(!is_bg_color(name), "{name:?}");
         }
     }
 

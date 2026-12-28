@@ -35,13 +35,19 @@ export function mountBlockCaret(input: HTMLInputElement): void {
 		const inputRect = input.getBoundingClientRect();
 		const parentRect = parent.getBoundingClientRect();
 
-		caret.style.left = `${inputRect.left - parentRect.left + w}px`;
+		// Text wider than the input scrolls inside it. Hide the caret when it
+		// is scrolled out of view, as a native one would be. The 1px slack is
+		// for browsers that round scrollLeft.
+		const x = w - input.scrollLeft;
+		const inView = x >= -1 && x <= inputRect.width + 1;
+		caret.style.visibility = inView ? '' : 'hidden';
+		caret.style.left = `${inputRect.left - parentRect.left + x}px`;
 		caret.style.top = `${inputRect.top - parentRect.top}px`;
 		caret.style.height = `${inputRect.height}px`;
 		caret.style.fontSize = cs.fontSize;
 	};
 
-	const events = ['input', 'keyup', 'keydown', 'click', 'focus', 'select'];
+	const events = ['input', 'keyup', 'keydown', 'click', 'focus', 'select', 'scroll'];
 	for (const ev of events) input.addEventListener(ev, () => requestAnimationFrame(update));
 	document.addEventListener('selectionchange', () => {
 		if (document.activeElement === input) requestAnimationFrame(update);

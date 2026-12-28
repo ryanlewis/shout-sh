@@ -16,10 +16,9 @@ fmt:
 # Render benchmarks for shout-core (criterion). Uses the bench profile, which
 # inherits the size-tuned release profile. Extra args go to criterion, for
 # example `just bench -- --save-baseline main` then `-- --baseline main`.
-# cfonts wraps at the width of whichever of stdin, stdout or stderr is a
-# terminal, and at 80 columns with none, as in the Worker. All three are
-# detached so the banners, and the benchmark names, do not depend on the
-# width of the pane the bench runs in.
+# The banners do not depend on the pane the bench runs in:
+# .cargo/config.toml pins the Worker's truecolor, and shout-core wraps at 80
+# columns. The pipe through cat only keeps criterion's output plain.
 [doc("Render benchmarks for shout-core (criterion).")]
 [positional-arguments]
 bench *args:
@@ -94,5 +93,29 @@ bench-compare checkout out:
 parity:
     scripts/parity.sh
 
-# Full CI: build and check the web client, then run lints + tests + the Worker build.
-ci: web-check lint test worker-install worker-build
+# Three lanes side by side, each with its own log so that their output does
+# not mix. The logs of failed lanes are printed last.
+[doc("Full CI: web client checks, Rust lints and tests, Worker build.")]
+ci:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    logs=$(mktemp -d)
+    trap 'rm -rf "$logs"' EXIT
+    trap 'trap - TERM; kill 0' INT TERM
+    just web-check >"$logs/web" 2>&1 & web=$!
+    just lint test >"$logs/rust" 2>&1 & rust=$!
+    just worker-install worker-build >"$logs/worker" 2>&1 & worker=$!
+    failed=
+    for lane in web rust worker; do
+        if wait "${!lane}"; then
+            echo "== $lane: passed"
+            cat "$logs/$lane"
+        else
+            failed+=" $lane"
+        fi
+    done
+    for lane in $failed; do
+        echo "== $lane: FAILED"
+        cat "$logs/$lane"
+    done
+    [ -z "$failed" ] || { echo "failed:$failed" >&2; exit 1; }

@@ -17,7 +17,7 @@ use serde::Deserialize;
 use shout_core::emit_html::emit_body;
 use shout_core::parser::{
     DEFAULT_LETTER_SPACING, DEFAULT_PADDING, MAX_LETTER_SPACING, MAX_MAX_LENGTH, MAX_PADDING, Mode,
-    RenderConfig,
+    RenderConfig, clean_text,
 };
 use shout_core::render::render_cells;
 use shout_core::sgr::{self, Cell};
@@ -57,7 +57,7 @@ fn cfg_from_json(s: &str) -> Result<RenderConfig, String> {
         raw.font
     };
     Ok(RenderConfig {
-        text: raw.text,
+        text: clean_text(&raw.text),
         font,
         mode,
         color: raw.color,
@@ -148,6 +148,7 @@ fn render_frame(cells: &[Cell], mode: Mode, frame: u64) -> String {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use shout_core::parser::{MAX_TEXT_LEN, parse};
 
     #[test]
     fn rainbow_frames_differ() {
@@ -240,6 +241,43 @@ mod tests {
         render_frame_inner(cfg, 1).unwrap();
         let cached = FRAME_CACHE.with_borrow(|c| c.as_ref().map(|c| c.cfg_json.clone()));
         assert_eq!(cached.as_deref(), Some(cfg));
+        // The next frame draws the cached cells: with none, it is empty.
+        FRAME_CACHE.with_borrow_mut(|c| c.as_mut().unwrap().cells.clear());
+        assert_eq!(render_frame_inner(cfg, 2).as_deref(), Ok(""));
+    }
+
+    #[test]
+    fn exports_return_the_rendered_html() {
+        let cfg = r#"{"text":"HI","font":"block","mode":"fire"}"#;
+        let html = |frame| render_frame_uncached(cfg, frame).unwrap();
+        assert_eq!(render_once_html(cfg).ok(), Some(html(0)));
+        assert_eq!(render_frame_html(cfg, 7).ok(), Some(html(7)));
+    }
+
+    /// The keys `web/src/main.ts` sends, and the clamps the URL gets too.
+    #[test]
+    fn layout_settings_match_a_curl_request() {
+        for (spacing, max, padding) in [(0, 0, 0), (3, 40, 5), (999, 999, 999)] {
+            let json = serde_json::json!({
+                "text": "HI",
+                "letterSpacing": spacing,
+                "maxLength": max,
+                "padding": padding,
+                "background": "blue",
+            });
+            let query = format!("spacing={spacing}&maxlength={max}&padding={padding}&bg=blue");
+            let want = RenderConfig {
+                browser: true,
+                ..parse("/HI", Some(&query))
+            };
+            assert_eq!(cfg_from_json(&json.to_string()), Ok(want));
+        }
+        // Left out, they take the same defaults.
+        let want = RenderConfig {
+            browser: true,
+            ..parse("/HI", None)
+        };
+        assert_eq!(cfg_from_json(r#"{"text":"HI"}"#), Ok(want));
     }
 
     #[test]
@@ -272,6 +310,26 @@ mod tests {
     fn empty_text_errors() {
         let cfg = r#"{"text":""}"#;
         assert!(render_once_inner(cfg).is_err());
+    }
+
+    /// The page builds its curl line from the same text it sends here, so
+    /// the preview has to change that text the way `parse` does.
+    #[test]
+    fn text_is_cleaned_like_a_curl_request() {
+        let long = "x".repeat(MAX_TEXT_LEN + 1);
+        for (text, path) in [
+            (
+                "a|b|c|d|e|f|g|h|i|j|k|l",
+                "a%7Cb%7Cc%7Cd%7Ce%7Cf%7Cg%7Ch%7Ci%7Cj%7Ck%7Cl",
+            ),
+            ("a\u{202E}b\u{7}c", "a%E2%80%AEb%07c"),
+            (long.as_str(), long.as_str()),
+        ] {
+            let json = serde_json::json!({ "text": text }).to_string();
+            let want = parse(&format!("/{path}"), None).text;
+            assert_ne!(want, text);
+            assert_eq!(cfg_from_json(&json).unwrap().text, want);
+        }
     }
 
     #[test]

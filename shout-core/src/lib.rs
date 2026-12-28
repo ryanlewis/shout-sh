@@ -12,7 +12,8 @@
 // GNU General Public License for more details.
 
 //! Pure rendering pipeline shared by the server and the wasm playground.
-//! Zero async / HTTP / tokio deps — depends only on `cfonts`.
+//! Zero async / HTTP / tokio deps — depends only on `cfonts` and
+//! `percent-encoding`.
 
 pub mod emit_html;
 pub mod fonts;
@@ -22,6 +23,3 @@ pub mod render;
 pub mod sanitize;
 pub mod sgr;
 pub mod shader;
-
-pub use parser::{Mode, RenderConfig, parse};
-pub use render::{RenderError, banner, emit_shaded, render_cells, render_config};

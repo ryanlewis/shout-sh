@@ -59,9 +59,9 @@ pub fn list_newline() -> String {
     FONTS.join("\n")
 }
 
-/// How many colors the font's JSON consumes. Drives preset-gradient
-/// truncation so a two-stop palette doesn't over-color a single-color font
-/// (and a three-stop preset doesn't under-color chrome).
+/// How many colors the font's JSON consumes. With two or more, a preset
+/// paints each with its own stop and the shaders can tell them apart. With
+/// one, a preset is a gradient over all its stops.
 pub fn color_count(name: &str) -> usize {
     match name {
         "chrome" => 3,

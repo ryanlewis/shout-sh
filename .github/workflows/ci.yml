@@ -24,6 +24,9 @@ jobs:
   ci:
     name: just ci
     runs-on: ubuntu-latest
+    env:
+      # Only backtraces use debug info, and it is over a third of the cache.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

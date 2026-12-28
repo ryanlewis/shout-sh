@@ -15,7 +15,9 @@ export interface ControlsOpts {
 	onFpsChange: (fps: number) => void;
 }
 
-export function mountControls(opts: ControlsOpts): void {
+/** Returns the once and fps values the inputs hold at mount, which are not
+ *  always the defaults in the HTML: a browser can restore them on reload. */
+export function mountControls(opts: ControlsOpts): { once: boolean; fps: number } {
 	const buttons = Array.from(
 		opts.modeRoot.querySelectorAll<HTMLButtonElement>('button[data-mode]'),
 	);
@@ -26,16 +28,20 @@ export function mountControls(opts: ControlsOpts): void {
 		onSelect: (idx) => opts.onModeChange(buttons[idx]?.getAttribute('data-mode') as Mode),
 	});
 
-	opts.onceCheckbox.addEventListener('change', () => {
-		const checked = opts.onceCheckbox.checked;
+	const readOnce = (): boolean => {
+		const { checked } = opts.onceCheckbox;
 		const label = opts.onceCheckbox.closest('.opt')?.querySelector('.check__box');
 		if (label) label.textContent = checked ? '[x]' : '[ ]';
-		opts.onOnceChange(checked);
-	});
-
-	opts.fpsInput.addEventListener('input', () => {
+		return checked;
+	};
+	const readFps = (): number => {
 		const n = Number(opts.fpsInput.value);
 		opts.fpsValue.textContent = String(n);
-		opts.onFpsChange(n);
-	});
+		return n;
+	};
+
+	opts.onceCheckbox.addEventListener('change', () => opts.onOnceChange(readOnce()));
+	opts.fpsInput.addEventListener('input', () => opts.onFpsChange(readFps()));
+
+	return { once: readOnce(), fps: readFps() };
 }

@@ -8,7 +8,7 @@
 
 //! SGR-aware scanner over cfonts output.
 //!
-//! cfonts emits three cell shapes (see spike-findings.md):
+//! cfonts emits three cell shapes:
 //!   - `\x1b[31m...\x1b[39m`              16-color runs (solid mode)
 //!   - `\x1b[38;2;R;G;Bm.\x1b[39m`        truecolor per-char (gradient mode)
 //!   - bare glyphs (box-drawing chars in solid mode, spaces everywhere)

@@ -18,6 +18,17 @@ const DEFAULT_FPS = 10;
 const DEFAULT_LETTER_SPACING = 1;
 const DEFAULT_PADDING = 2;
 
+/** Paths the Worker answers with something other than a banner. Mirrors the
+ *  single-segment routes of `named_route` in shout-worker/src/app.rs. */
+export const ROUTE_NAMES: ReadonlySet<string> = new Set([
+	'health',
+	'favicon.ico',
+	'favicon.svg',
+	'og.png',
+	'fonts',
+	'presets',
+]);
+
 export function buildPath(state: UrlState): string {
 	const directives: string[] = [];
 	if (state.font && state.font !== DEFAULT_FONT) directives.push(state.font);
@@ -29,6 +40,8 @@ export function buildPath(state: UrlState): string {
 		else if (state.color) directives.push(state.color);
 	}
 	if (state.once) directives.push('once');
+	// `/fonts` lists the fonts; `/block/fonts` shouts the word.
+	if (!directives.length && ROUTE_NAMES.has(state.text)) directives.push(DEFAULT_FONT);
 
 	const text = encodeURIComponent(state.text || '').replace(/%20/g, '+');
 	const head = directives.length ? `${directives.join('+')}/` : '';
