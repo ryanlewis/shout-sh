@@ -70,8 +70,8 @@
 
 					<h2>analytics</h2>
 					<p>
-						The web playground at shout.sh runs a self-hosted instance of Counterscale
-						on Cloudflare at <a href="https://stats.rlew.io">stats.rlew.io</a> to count
+						shout.sh's web pages use a self-hosted instance of Counterscale on
+						Cloudflare at <a href="https://stats.rlew.io">stats.rlew.io</a> to count
 						page views. It does not set cookies.
 					</p>
 					<p>
@@ -83,7 +83,8 @@
 					</p>
 					<p>
 						Command-line <code>curl</code> calls to shout.sh do not hit Counterscale —
-						no JavaScript runs there. Only the web playground is instrumented.
+						no JavaScript runs there. Only three pages load the analytics script: the
+						web playground, the about page and this privacy page.
 					</p>
 					<p>
 						The server counts requests in Cloudflare Workers Analytics Engine. For each
